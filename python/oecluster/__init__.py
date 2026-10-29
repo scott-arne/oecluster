@@ -2051,7 +2051,8 @@ def _result_indices(values, field):
     :param field: Field name, for the messages.
     :returns: The elements as Python ints, in order.
     :raises TypeError: If ``values`` is refused by :func:`_result_iterable`,
-        or an element has no ``__index__``.
+        or an element is refused by ``operator.index`` (a float, a str, None,
+        a nested list or array, or on NumPy 2.3 and later a ``numpy.bool_``).
     """
     indices = []
     for position, value in enumerate(_result_iterable(values, field)):
@@ -2084,8 +2085,9 @@ class ClusteringResult:
         :param native_owner: Native C++ result object that owns borrowed arrays
             (e.g. BitBirch centroids). Kept alive by this Python reference to
             prevent premature deallocation of zero-copy numpy views.
-        :raises TypeError: If a label or member has no ``__index__`` (a float,
-            a str, None, or on NumPy 2.3 and later a ``numpy.bool_``), or if
+        :raises TypeError: If a label or member is refused by
+            ``operator.index`` (a float, a str, None, a nested list or array,
+            or on NumPy 2.3 and later a ``numpy.bool_``), or if
             ``labels``, ``clusters`` or one cluster is a mapping, a str, bytes
             or bytearray, or is not iterable.
         :raises ValueError: If a label does not fit a numpy ``intp``.

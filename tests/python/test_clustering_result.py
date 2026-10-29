@@ -158,12 +158,33 @@ def test_a_bad_member_names_its_cluster_and_its_position():
     ("labels", lambda: oecluster.ClusteringResult(b"\x00\x01", [[0]])),
     ("clusters[0]", lambda: oecluster.ClusteringResult([0], [b"\x00"])),
     ("labels", lambda: oecluster.ClusteringResult(5, [[0]])),
+    ("labels",
+     lambda: oecluster.ClusteringResult(bytearray(b"\x00\x01"), [[0]])),
+    ("clusters", lambda: oecluster.ClusteringResult([0], 5)),
+    ("clusters[0]", lambda: oecluster.ClusteringResult([0], [5])),
 ], ids=["labels mapping", "clusters mapping", "cluster mapping",
-        "labels bytes", "cluster bytes", "labels not iterable"])
+        "labels bytes", "cluster bytes", "labels not iterable",
+        "labels bytearray", "clusters not iterable",
+        "cluster not iterable"])
 def test_a_container_that_would_misread_is_refused(field, build):
     with pytest.raises(TypeError,
                        match=rf"^{re.escape(field)} must be a sequence, not "):
         build()
+
+
+def test_a_generator_error_is_not_reported_as_a_bad_field():
+    raised = TypeError("raised by the caller's generator")
+
+    def failing():
+        yield 0
+        raise raised
+
+    with pytest.raises(TypeError) as labels_error:
+        oecluster.ClusteringResult(failing(), [[0]])
+    with pytest.raises(TypeError) as cluster_error:
+        oecluster.ClusteringResult([0], [failing()])
+    assert labels_error.value is raised
+    assert cluster_error.value is raised
 
 
 @pytest.mark.parametrize("labels", [[[0], [1]],

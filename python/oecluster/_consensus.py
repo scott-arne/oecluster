@@ -46,10 +46,11 @@ def _member_labels(labels, expected, what):
     """Validate one member's (or a method result's) labels.
 
     The one-dimensional check is not redundant with the length check:
-    ``ClusteringResult`` builds its labels with ``numpy.asarray(list(labels),
-    dtype=numpy.intp)``, so a list of one-element lists becomes an ``(n, 1)``
-    array whose ``num_samples`` is still ``n``, and such an array would
-    broadcast rather than index.
+    ``ClusteringResult`` refuses nested labels, but a 2-D array can still
+    arrive: a ``ClusteringResult`` subclass may override ``labels``, and a
+    bare ``(positions, labels)`` member goes straight through
+    ``numpy.asarray``. Either way an ``(n, 1)`` array passes the size check
+    and would broadcast rather than index.
 
     :raises TypeError: For a non-integer label array.
     :raises ValueError: For a non-one-dimensional array or the wrong length.
