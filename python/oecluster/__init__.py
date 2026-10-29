@@ -2012,6 +2012,58 @@ def load_distance_matrix(path):
     return SymmetricDistanceMatrix.from_file(path)
 
 
+def _result_iterable(values, field):
+    """
+    Return an iterator over a result constructor's sequence field.
+
+    A mapping iterates its keys, and a str, bytes or bytearray its characters
+    or byte values, so each would hand the constructor elements the caller
+    never listed. They are refused rather than guessed at, as
+    :func:`_agreement_labels` refuses a mapping.
+
+    :param values: The caller's sequence.
+    :param field: Field name, for the message.
+    :returns: An iterator over ``values``.
+    :raises TypeError: If ``values`` is a mapping, a str, bytes or
+        bytearray, or is not iterable.
+    """
+    if isinstance(values, (collections.abc.Mapping, str, bytes, bytearray)):
+        raise TypeError(
+            f"{field} must be a sequence, not {type(values).__name__}")
+    try:
+        return iter(values)
+    except TypeError as error:
+        raise TypeError(
+            f"{field} must be a sequence, not {type(values).__name__}"
+        ) from error
+
+
+def _result_indices(values, field):
+    """
+    Coerce a result constructor's sequence field with ``operator.index``.
+
+    Each element is coerced on its own, as :func:`_agreement_labels` does.
+    ``int()`` would truncate a float and parse a numeric string, and a
+    vectorized dtype check would disagree with ``operator.index`` on object
+    and boolean arrays.
+
+    :param values: The caller's sequence.
+    :param field: Field name, for the messages.
+    :returns: The elements as Python ints, in order.
+    :raises TypeError: If ``values`` is refused by :func:`_result_iterable`,
+        or an element has no ``__index__``.
+    """
+    indices = []
+    for position, value in enumerate(_result_iterable(values, field)):
+        try:
+            indices.append(operator.index(value))
+        except TypeError as error:
+            raise TypeError(
+                f"{field} must contain integers; element {position} is "
+                f"{type(value).__name__}") from error
+    return indices
+
+
 class ClusteringResult:
     """Base clustering result: per-item labels and grouped clusters.
 
@@ -2023,15 +2075,34 @@ class ClusteringResult:
         """
         Construct a clustering result.
 
+        Every label and member goes through ``operator.index``, so Python
+        ints, bools, numpy integers and objects with ``__index__`` are
+        accepted and stored as integers.
+
         :param labels: Per-item integer labels. Noise is labeled -1.
         :param clusters: Iterable of cluster member iterables.
         :param native_owner: Native C++ result object that owns borrowed arrays
             (e.g. BitBirch centroids). Kept alive by this Python reference to
             prevent premature deallocation of zero-copy numpy views.
+        :raises TypeError: If a label or member has no ``__index__`` (a float,
+            a str, None, or on NumPy 2.3 and later a ``numpy.bool_``), or if
+            ``labels``, ``clusters`` or one cluster is a mapping, a str, bytes
+            or bytearray, or is not iterable.
+        :raises ValueError: If a label does not fit a numpy ``intp``.
         """
-        self._labels = np.asarray(list(labels), dtype=np.intp)
+        coerced = _result_indices(labels, "labels")
+        try:
+            self._labels = np.array(coerced, dtype=np.intp)
+        except OverflowError as error:
+            # operator.index admits any Python int; only the intp array
+            # cannot hold one, and that is a bad value, not a bad type.
+            raise ValueError(
+                "labels must contain integers that fit a numpy intp"
+            ) from error
         self._clusters = tuple(
-            tuple(int(member) for member in cluster) for cluster in clusters
+            tuple(_result_indices(cluster, f"clusters[{position}]"))
+            for position, cluster in enumerate(
+                _result_iterable(clusters, "clusters"))
         )
         # Held only to keep native-owned storage (e.g. BitBirch centroids) alive.
         self._native_owner = native_owner

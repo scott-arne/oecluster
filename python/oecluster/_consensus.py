@@ -263,6 +263,13 @@ class ConsensusResult(ClusteringResult):
     def __init__(self, labels, clusters, *, matrix, threshold, spec,
                  num_partitions, unobserved_pairs, records, item_consensus,
                  agreement):
+        """
+        Construct a consensus result.
+
+        :raises TypeError: If ``labels`` or ``clusters`` is refused as
+            :class:`~oecluster.ClusteringResult` describes.
+        :raises ValueError: If a label does not fit a numpy ``intp``.
+        """
         super().__init__(labels, clusters)
         item_consensus.setflags(write=False)
         self._matrix = matrix
