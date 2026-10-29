@@ -263,3 +263,173 @@ def test_consensus_result_inherits_the_label_rule():
             [0.5], [[0]], matrix=None, threshold=None, spec=None,
             num_partitions=0, unobserved_pairs=0, records=(),
             item_consensus=np.zeros(1), agreement=())
+
+
+_SUBCLASS_SEQUENCE_FIELDS = [
+    ("core_sample_indices", 2,
+     lambda value: oecluster.DBSCANResult(
+         [0], [[0]], core_sample_indices=[0, 0, value]),
+     lambda result: result.core_sample_indices[2]),
+    ("children[2]", 1,
+     lambda value: oecluster.AgglomerativeResult(
+         [0], [[0]], children=[(0, 1), (0, 1), (0, value)]),
+     lambda result: result.children[2][1]),
+    ("cluster_sizes", 2,
+     lambda value: oecluster.AgglomerativeResult(
+         [0], [[0]], cluster_sizes=[1, 1, value]),
+     lambda result: result.cluster_sizes[2]),
+    ("cluster_sizes", 2,
+     lambda value: oecluster.BitBirchResult(
+         [0], [[0]], cluster_sizes=[1, 1, value]),
+     lambda result: result.cluster_sizes[2]),
+    ("medoids", 2,
+     lambda value: oecluster.KMedoidsResult(
+         [0], [[0]], medoids=[0, 0, value]),
+     lambda result: result.medoids[2]),
+    ("centers", 2,
+     lambda value: oecluster.SphereExclusionResult(
+         [0], [[0]], centers=[0, 0, value]),
+     lambda result: result.centers[2]),
+]
+
+_SCALAR_FIELDS = [
+    ("n_iterations",
+     lambda value: oecluster.KMedoidsResult([0], [[0]], n_iterations=value),
+     lambda result: result.n_iterations),
+    ("k",
+     lambda value: oecluster.JarvisPatrickResult([0], [[0]], k=value),
+     lambda result: result.k),
+    ("kmin",
+     lambda value: oecluster.JarvisPatrickResult([0], [[0]], kmin=value),
+     lambda result: result.kmin),
+    ("iterations",
+     lambda value: oecluster.LeidenResult([0], [[0]], iterations=value),
+     lambda result: result.iterations),
+    ("k",
+     lambda value: oecluster.LeidenResult([0], [[0]], k=value),
+     lambda result: result.k),
+]
+
+
+def _scalar_ids(table):
+    return [f"{type(entry[1](0)).__name__}.{entry[0]}" for entry in table]
+
+
+@pytest.mark.parametrize("field, position, build, read",
+                         _SUBCLASS_SEQUENCE_FIELDS,
+                         ids=_field_ids(_SUBCLASS_SEQUENCE_FIELDS))
+@pytest.mark.parametrize("value", _NON_INTEGERS, ids=_type_id)
+def test_a_subclass_sequence_field_refuses_a_non_integer(
+        field, position, build, read, value):
+    with pytest.raises(TypeError,
+                       match=rf"^{re.escape(field)} must contain integers; "
+                             rf"element {position} is "):
+        build(value)
+
+
+@pytest.mark.parametrize("field, position, build, read",
+                         _SUBCLASS_SEQUENCE_FIELDS,
+                         ids=_field_ids(_SUBCLASS_SEQUENCE_FIELDS))
+@pytest.mark.parametrize("value", _INTEGERS, ids=_type_id)
+def test_a_subclass_sequence_field_stores_python_ints(
+        field, position, build, read, value):
+    stored = read(build(value))
+    assert type(stored) is int
+    assert stored == operator.index(value)
+
+
+@pytest.mark.parametrize("field, build, read", _SCALAR_FIELDS,
+                         ids=_scalar_ids(_SCALAR_FIELDS))
+@pytest.mark.parametrize("value", _NON_INTEGERS, ids=_type_id)
+def test_a_scalar_field_refuses_a_non_integer(field, build, read, value):
+    with pytest.raises(TypeError,
+                       match=rf"^{re.escape(field)} must be an integer, "
+                             rf"not "):
+        build(value)
+
+
+@pytest.mark.parametrize("field, build, read", _SCALAR_FIELDS,
+                         ids=_scalar_ids(_SCALAR_FIELDS))
+@pytest.mark.parametrize("value", _INTEGERS, ids=_type_id)
+def test_a_scalar_field_stores_a_python_int(field, build, read, value):
+    stored = read(build(value))
+    assert type(stored) is int
+    assert stored == operator.index(value)
+
+
+@pytest.mark.parametrize("pair, count", [((0, 1, 2), 3), ((0, 1, "x"), 3),
+                                         ((0,), 1), ((), 0)],
+                         ids=["three ints", "three with a str", "one", "none"])
+def test_a_merge_pair_must_hold_two_entries(pair, count):
+    with pytest.raises(ValueError, match=rf"^children\[0\] must hold exactly "
+                                         rf"two entries, not {count}"):
+        oecluster.AgglomerativeResult([0], [[0]], children=[pair])
+
+
+def test_a_merge_pair_entry_follows_the_index_rule():
+    with pytest.raises(TypeError, match=r"^children\[0\] must contain "
+                                        r"integers; element 1 is float"):
+        oecluster.AgglomerativeResult([0], [[0]], children=[(0, 1.5)])
+
+
+def test_merge_pair_entries_are_coerced_with_operator_index():
+    result = oecluster.AgglomerativeResult(
+        [0], [[0]], children=[[0, 1], (np.int64(2), _IndexOnly(3))])
+    assert result.children == ((0, 1), (2, 3))
+
+
+@pytest.mark.parametrize("make", [
+    list, tuple, lambda pairs: (pair for pair in pairs),
+    lambda pairs: np.asarray(pairs, dtype=np.int64),
+], ids=["list", "tuple", "generator", "int64 array"])
+def test_merge_pairs_are_stored_as_two_tuples(make):
+    result = oecluster.AgglomerativeResult(
+        [0], [[0]], children=make([[0, 1], [2, 3]]))
+    assert result.children == ((0, 1), (2, 3))
+    assert all(type(pair) is tuple and len(pair) == 2
+               for pair in result.children)
+    assert all(type(entry) is int
+               for pair in result.children for entry in pair)
+
+
+@pytest.mark.parametrize("field, build", [
+    ("medoids",
+     lambda: oecluster.KMedoidsResult([0], [[0]], medoids={0: "a"})),
+    ("children[0]",
+     lambda: oecluster.AgglomerativeResult(
+         [0], [[0]], children=[{0: "l", 1: "r"}])),
+    ("children",
+     lambda: oecluster.AgglomerativeResult(
+         [0], [[0]], children={(0, 1): "a"})),
+    ("centers",
+     lambda: oecluster.SphereExclusionResult([0], [[0]], centers=b"\x00")),
+], ids=["medoids mapping", "pair mapping", "children mapping",
+        "centers bytes"])
+def test_a_subclass_container_that_would_misread_is_refused(field, build):
+    with pytest.raises(TypeError,
+                       match=rf"^{re.escape(field)} must be a sequence, not "):
+        build()
+
+
+def test_medoids_accept_an_object_array():
+    values = np.array([1, np.int64(0), _IndexOnly(2)], dtype=object)
+    result = oecluster.KMedoidsResult([0], [[0]], medoids=values)
+    assert result.medoids == (1, 0, 2)
+
+
+def test_a_medoid_has_no_width_limit():
+    result = oecluster.KMedoidsResult([0], [[0]], medoids=[2**70])
+    assert result.medoids == (2**70,)
+
+
+@pytest.mark.parametrize("value", ["False", "yes"])
+def test_converged_refuses_a_string(value):
+    with pytest.raises(TypeError, match=r"^converged must be a bool"):
+        oecluster.KMedoidsResult([0], [[0]], converged=value)
+
+
+@pytest.mark.parametrize("value", [True, False, 0, 1, None, np.True_],
+                         ids=repr)
+def test_converged_keeps_bool_for_everything_else(value):
+    result = oecluster.KMedoidsResult([0], [[0]], converged=value)
+    assert result.converged is bool(value)

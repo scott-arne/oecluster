@@ -2065,6 +2065,52 @@ def _result_indices(values, field):
     return indices
 
 
+def _result_index(value, field):
+    """
+    Coerce a result constructor's scalar integer field with ``operator.index``.
+
+    :param value: The caller's value.
+    :param field: Field name, for the message.
+    :returns: The value as a Python int.
+    :raises TypeError: If ``value`` is refused by ``operator.index`` (a float,
+        a str, None, a nested list or array, or on NumPy 2.3 and later a
+        ``numpy.bool_``).
+    """
+    try:
+        return operator.index(value)
+    except TypeError as error:
+        raise TypeError(
+            f"{field} must be an integer, not {type(value).__name__}"
+        ) from error
+
+
+def _result_pairs(values, field):
+    """
+    Coerce a result constructor's sequence of index pairs, such as a merge tree.
+
+    :param values: The caller's sequence of pairs.
+    :param field: Field name, for the messages.
+    :returns: A tuple of ``(int, int)`` tuples.
+    :raises TypeError: If ``values`` or a pair is refused by
+        :func:`_result_iterable`, or an entry is refused by ``operator.index``
+        (a float, a str, None, a nested list or array, or on NumPy 2.3 and
+        later a ``numpy.bool_``).
+    :raises ValueError: If a pair does not hold exactly two entries.
+    """
+    pairs = []
+    for position, pair in enumerate(_result_iterable(values, field)):
+        name = f"{field}[{position}]"
+        # The count is checked before the entries, so a pair of the wrong
+        # length is always the ValueError, whatever its entries hold.
+        entries = list(_result_iterable(pair, name))
+        if len(entries) != 2:
+            raise ValueError(
+                f"{name} must hold exactly two entries, not {len(entries)}")
+        left, right = _result_indices(entries, name)
+        pairs.append((left, right))
+    return tuple(pairs)
+
+
 class ClusteringResult:
     """Base clustering result: per-item labels and grouped clusters.
 
@@ -2176,8 +2222,16 @@ class DBSCANResult(ClusteringResult):
 
     def __init__(self, labels, clusters, *, core_sample_indices=(),
                  native_owner=None):
+        """
+        Construct a DBSCAN result.
+
+        :raises TypeError: If ``core_sample_indices`` is not a sequence of
+            integers, or ``labels`` or ``clusters`` is refused as
+            :class:`ClusteringResult` describes.
+        """
         super().__init__(labels, clusters, native_owner=native_owner)
-        self._core_sample_indices = tuple(int(i) for i in core_sample_indices)
+        self._core_sample_indices = tuple(
+            _result_indices(core_sample_indices, "core_sample_indices"))
 
     @property
     def core_sample_indices(self):
@@ -2227,15 +2281,24 @@ class AgglomerativeResult(ClusteringResult):
 
     def __init__(self, labels, clusters, *, children=(), distances=None,
                  cluster_sizes=(), native_owner=None):
+        """
+        Construct an agglomerative result.
+
+        :raises TypeError: If ``children`` is not a sequence of integer
+            pairs or ``cluster_sizes`` is not a sequence of integers, or
+            ``labels`` or ``clusters`` is refused as
+            :class:`ClusteringResult` describes.
+        :raises ValueError: If a ``children`` pair does not hold exactly two
+            entries, or a label does not fit a numpy ``intp``.
+        """
         super().__init__(labels, clusters, native_owner=native_owner)
-        self._children = tuple(
-            (int(left), int(right)) for left, right in children
-        )
+        self._children = _result_pairs(children, "children")
         self._distances = (
             None if distances is None
             else np.asarray(list(distances), dtype=np.float64)
         )
-        self._cluster_sizes = tuple(int(size) for size in cluster_sizes)
+        self._cluster_sizes = tuple(
+            _result_indices(cluster_sizes, "cluster_sizes"))
 
     @property
     def children(self):
@@ -2268,9 +2331,17 @@ class BitBirchResult(ClusteringResult):
 
     def __init__(self, labels, clusters, *, centroids=None, cluster_sizes=(),
                  native_owner=None):
+        """
+        Construct a BitBirch result.
+
+        :raises TypeError: If ``cluster_sizes`` is not a sequence of
+            integers, or ``labels`` or ``clusters`` is refused as
+            :class:`ClusteringResult` describes.
+        """
         super().__init__(labels, clusters, native_owner=native_owner)
         self._centroids = centroids
-        self._cluster_sizes = tuple(int(size) for size in cluster_sizes)
+        self._cluster_sizes = tuple(
+            _result_indices(cluster_sizes, "cluster_sizes"))
 
     @property
     def centroids(self):
@@ -2298,11 +2369,19 @@ class KMedoidsResult(ClusteringResult):
 
     def __init__(self, labels, clusters, *, medoids=(), cost=0.0,
                  n_iterations=0, converged=False, native_owner=None):
+        """
+        Construct a k-medoids result.
+
+        :raises TypeError: If ``medoids`` is not a sequence of integers,
+            ``n_iterations`` is not an integer, ``converged`` is a str, or
+            ``labels`` or ``clusters`` is refused as
+            :class:`ClusteringResult` describes.
+        """
         super().__init__(labels, clusters, native_owner=native_owner)
-        self._medoids = tuple(int(medoid) for medoid in medoids)
+        self._medoids = tuple(_result_indices(medoids, "medoids"))
         self._cost = float(cost)
-        self._n_iterations = int(n_iterations)
-        self._converged = bool(converged)
+        self._n_iterations = _result_index(n_iterations, "n_iterations")
+        self._converged = _flag(converged, "converged")
 
     @property
     def medoids(self):
@@ -2347,8 +2426,15 @@ class SphereExclusionResult(ClusteringResult):
 
     def __init__(self, labels, clusters, *, centers=(), excluded=(),
                  native_owner=None):
+        """
+        Construct a sphere-exclusion result.
+
+        :raises TypeError: If ``centers`` is not a sequence of integers, or
+            ``labels`` or ``clusters`` is refused as
+            :class:`ClusteringResult` describes.
+        """
         super().__init__(labels, clusters, native_owner=native_owner)
-        self._centers = tuple(int(center) for center in centers)
+        self._centers = tuple(_result_indices(centers, "centers"))
         self._excluded = [list(entry) for entry in excluded]
 
     @property
@@ -2451,9 +2537,16 @@ class JarvisPatrickResult(ClusteringResult):
 
     def __init__(self, labels, clusters, *, k=0, kmin=0, excluded=(),
                  native_owner=None):
+        """
+        Construct a Jarvis-Patrick result.
+
+        :raises TypeError: If ``k`` or ``kmin`` is not an integer, or
+            ``labels`` or ``clusters`` is refused as
+            :class:`ClusteringResult` describes.
+        """
         super().__init__(labels, clusters, native_owner=native_owner)
-        self._k = int(k)
-        self._kmin = int(kmin)
+        self._k = _result_index(k, "k")
+        self._kmin = _result_index(kmin, "kmin")
         self._excluded = [list(entry) for entry in excluded]
 
     @property
@@ -2490,10 +2583,10 @@ class LeidenResult(ClusteringResult):
                  native_owner=None):
         super().__init__(labels, clusters, native_owner=native_owner)
         self._quality = float(quality)
-        self._iterations = int(iterations)
+        self._iterations = _result_index(iterations, "iterations")
         self._objective = str(objective)
         self._resolution = float(resolution)
-        self._k = int(k)
+        self._k = _result_index(k, "k")
         self._excluded = [list(entry) for entry in excluded]
 
     @property
