@@ -2012,6 +2012,19 @@ def load_distance_matrix(path):
     return SymmetricDistanceMatrix.from_file(path)
 
 
+def _result_type_name(value):
+    """
+    Name a refused value's type for a message, with its module unless builtin.
+
+    numpy's scalar types share builtin names (``type(numpy.True_).__name__``
+    is ``"bool"``), so an unqualified name could name an accepted type.
+    """
+    kind = type(value)
+    if kind.__module__ == "builtins":
+        return kind.__qualname__
+    return f"{kind.__module__}.{kind.__qualname__}"
+
+
 def _result_iterable(values, field):
     """
     Return an iterator over a result constructor's sequence field.
@@ -2029,12 +2042,12 @@ def _result_iterable(values, field):
     """
     if isinstance(values, (collections.abc.Mapping, str, bytes, bytearray)):
         raise TypeError(
-            f"{field} must be a sequence, not {type(values).__name__}")
+            f"{field} must be a sequence, not {_result_type_name(values)}")
     try:
         return iter(values)
     except TypeError as error:
         raise TypeError(
-            f"{field} must be a sequence, not {type(values).__name__}"
+            f"{field} must be a sequence, not {_result_type_name(values)}"
         ) from error
 
 
@@ -2061,7 +2074,7 @@ def _result_indices(values, field):
         except TypeError as error:
             raise TypeError(
                 f"{field} must contain integers; element {position} is "
-                f"{type(value).__name__}") from error
+                f"{_result_type_name(value)}") from error
     return indices
 
 
@@ -2073,14 +2086,14 @@ def _result_index(value, field):
     :param field: Field name, for the message.
     :returns: The value as a Python int.
     :raises TypeError: If ``value`` is refused by ``operator.index`` (a float,
-        a str, None, a nested list or array, or on NumPy 2.3 and later a
-        ``numpy.bool_``).
+        a str, None, a list or an array with dimensions, or on NumPy 2.3 and
+        later a ``numpy.bool_``).
     """
     try:
         return operator.index(value)
     except TypeError as error:
         raise TypeError(
-            f"{field} must be an integer, not {type(value).__name__}"
+            f"{field} must be an integer, not {_result_type_name(value)}"
         ) from error
 
 
@@ -2228,6 +2241,7 @@ class DBSCANResult(ClusteringResult):
         :raises TypeError: If ``core_sample_indices`` is not a sequence of
             integers, or ``labels`` or ``clusters`` is refused as
             :class:`ClusteringResult` describes.
+        :raises ValueError: If a label does not fit a numpy ``intp``.
         """
         super().__init__(labels, clusters, native_owner=native_owner)
         self._core_sample_indices = tuple(
@@ -2337,6 +2351,7 @@ class BitBirchResult(ClusteringResult):
         :raises TypeError: If ``cluster_sizes`` is not a sequence of
             integers, or ``labels`` or ``clusters`` is refused as
             :class:`ClusteringResult` describes.
+        :raises ValueError: If a label does not fit a numpy ``intp``.
         """
         super().__init__(labels, clusters, native_owner=native_owner)
         self._centroids = centroids
@@ -2376,6 +2391,7 @@ class KMedoidsResult(ClusteringResult):
             ``n_iterations`` is not an integer, ``converged`` is a str, or
             ``labels`` or ``clusters`` is refused as
             :class:`ClusteringResult` describes.
+        :raises ValueError: If a label does not fit a numpy ``intp``.
         """
         super().__init__(labels, clusters, native_owner=native_owner)
         self._medoids = tuple(_result_indices(medoids, "medoids"))
@@ -2432,6 +2448,7 @@ class SphereExclusionResult(ClusteringResult):
         :raises TypeError: If ``centers`` is not a sequence of integers, or
             ``labels`` or ``clusters`` is refused as
             :class:`ClusteringResult` describes.
+        :raises ValueError: If a label does not fit a numpy ``intp``.
         """
         super().__init__(labels, clusters, native_owner=native_owner)
         self._centers = tuple(_result_indices(centers, "centers"))
@@ -2543,6 +2560,7 @@ class JarvisPatrickResult(ClusteringResult):
         :raises TypeError: If ``k`` or ``kmin`` is not an integer, or
             ``labels`` or ``clusters`` is refused as
             :class:`ClusteringResult` describes.
+        :raises ValueError: If a label does not fit a numpy ``intp``.
         """
         super().__init__(labels, clusters, native_owner=native_owner)
         self._k = _result_index(k, "k")
@@ -5904,7 +5922,7 @@ def isim_report(result, fingerprints, *, metric="tanimoto", preset="default",
         if not isinstance(value, (bool, np.bool_)):
             raise TypeError(
                 f"{name} must be True or False, "
-                f"not {type(value).__name__} ({value!r}).")
+                f"not {_result_type_name(value)} ({value!r}).")
 
     num_threads_int = operator.index(num_threads)
     if num_threads_int < 0:

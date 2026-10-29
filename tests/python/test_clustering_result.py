@@ -433,3 +433,12 @@ def test_converged_refuses_a_string(value):
 def test_converged_keeps_bool_for_everything_else(value):
     result = oecluster.KMedoidsResult([0], [[0]], converged=value)
     assert result.converged is bool(value)
+
+
+def test_a_numpy_type_is_named_with_its_module():
+    with pytest.raises(TypeError, match=r"^k must be an integer, not "
+                                        r"numpy\.float64$"):
+        oecluster.JarvisPatrickResult([0], [[0]], k=np.float64(1.0))
+    with pytest.raises(TypeError, match=r"^labels must contain integers; "
+                                        r"element 0 is numpy\.float64$"):
+        oecluster.ClusteringResult([np.float64(1.0)], [[0]])
