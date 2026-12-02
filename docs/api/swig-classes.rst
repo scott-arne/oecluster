@@ -196,11 +196,33 @@ the SWIG-generated ones come from the C++ documentation, and a few are set in
       The Python layer is stricter, because it can see which arguments the caller
       actually named.
 
+      The OpenEye types ``circular``, ``tree`` and ``path`` read their width and
+      range from the ``oe_*`` fields rather than from ``numbits``,
+      ``min_distance`` and ``max_distance``: C++ cannot tell a set ``numbits``
+      from its 2048 default, and OpenEye's own defaults differ by type. ``maccs``
+      reads none of them. An ``oe_*`` field left unset takes OpenEye's default
+      for the type.
+
+   .. py:attribute:: atom_type
+
+      ::
+
+         OEFPAtomType expression for circular, tree and path, such as
+         "AtmNum|Arom|Chiral" or "DefaultCircularAtom". Empty: OpenEye's default.
+
+   .. py:attribute:: bond_type
+
+      ::
+
+         OEFPBondType expression for circular, tree and path, such as
+         "Order|Chiral". Empty: OpenEye's default.
+
    .. py:attribute:: fp_type
 
       ::
 
-         morgan, atom_pair, topological_atom_pair, topological_torsions.
+         morgan, atom_pair, topological_atom_pair, topological_torsions (OEFP);
+         circular, tree, path, maccs (OpenEye OEGraphSim).
 
    .. py:attribute:: max_distance
 
@@ -228,6 +250,24 @@ the SWIG-generated ones come from the C++ documentation, and a few are set in
          shape their output -- but OEFP still validates it for the Morgan family,
          which rejects zero even there. Leave it nonzero.
 
+   .. py:attribute:: oe_max_distance
+
+      ::
+
+         Circular maximum radius, or tree/path maximum bond count. -1: OpenEye's default.
+
+   .. py:attribute:: oe_min_distance
+
+      ::
+
+         Circular minimum radius, or tree/path minimum bond count. -1: OpenEye's default.
+
+   .. py:attribute:: oe_numbits
+
+      ::
+
+         Width for circular, tree and path. -1 takes OpenEye's default for the type.
+
    .. py:attribute:: p
 
       ::
@@ -250,7 +290,7 @@ the SWIG-generated ones come from the C++ documentation, and a few are set in
 
       ::
 
-         binary, count, sparse, sparse_count.
+         binary, count, sparse, sparse_count. The OpenEye types accept binary only.
 
    .. py:attribute:: torsion_atom_count
 
@@ -274,7 +314,7 @@ the SWIG-generated ones come from the C++ documentation, and a few are set in
 
       ::
 
-         Shared across families.
+         morgan, atom_pair and topological_torsions.
 
 .. py:class:: HDBSCANOptions()
 

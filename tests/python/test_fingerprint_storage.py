@@ -130,7 +130,7 @@ def test_distance_atom_pair_is_rejected_as_unimplemented():
 
 def test_an_unknown_family_is_rejected():
     with pytest.raises(RuntimeError):
-        oecluster.pdist(_mols(), "fingerprint", fp_type="maccs")
+        oecluster.pdist(_mols(), "fingerprint", fp_type="nonsense")
 
 
 def test_haversine_is_rejected_on_fingerprints():
@@ -158,6 +158,14 @@ def test_max_distance_no_longer_aliases_the_morgan_radius():
 def test_the_family_refusal_is_singular_for_one_family():
     """The trailing clause has to agree with how many families were named."""
     with pytest.raises(TypeError, match=r"or select that family\."):
+        oecluster.pdist(_mols(), "fingerprint", fp_type="atom_pair", radius=3)
+
+
+def test_the_family_refusal_is_plural_for_several_families():
+    with pytest.raises(
+            TypeError,
+            match=r"belongs to 'atom_pair', 'circular', 'tree' and 'path'\. "
+                  r"Use radius instead, or select one of those families\."):
         oecluster.pdist(_mols(), "fingerprint", max_distance=2)
 
 

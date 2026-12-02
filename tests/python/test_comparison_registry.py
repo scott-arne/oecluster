@@ -171,8 +171,8 @@ def test_torsion_atom_count_is_rejected_for_morgan():
             symmetric=True)
 
 
-def test_use_chirality_is_never_rejected():
-    """It applies to all four families, so no family rule may claim it."""
+def test_use_chirality_is_accepted_by_the_oefp_families():
+    """The OEFP generators read it, so no family rule may claim it there."""
     mols = _mols(["CCO", "CCC"])
     for family in ("morgan", "atom_pair", "topological_atom_pair",
                    "topological_torsions"):
@@ -180,6 +180,100 @@ def test_use_chirality_is_never_rejected():
             mols, "fingerprint", False,
             {"fp_type": family, "use_chirality": True}, symmetric=True)
         assert obj.Size() == 2
+
+
+@pytest.mark.parametrize("family", ["circular", "tree", "path", "maccs"])
+def test_use_chirality_is_rejected_for_openeye_types(family):
+    mols = _mols(["CCO", "CCC"])
+    with pytest.raises(TypeError, match="'Chiral' in atom_type and bond_type"):
+        _comparisons.build_comparison(
+            mols, "fingerprint", False,
+            {"fp_type": family, "use_chirality": True}, symmetric=True)
+
+
+@pytest.mark.parametrize("family", ["circular", "tree", "path", "maccs"])
+def test_radius_and_torsion_atom_count_are_rejected_for_openeye_types(family):
+    mols = _mols(["CCO", "CCC"])
+    for key, value in (("radius", 3), ("torsion_atom_count", 5)):
+        with pytest.raises(TypeError, match=f"{key} does not apply"):
+            _comparisons.build_comparison(
+                mols, "fingerprint", False,
+                {"fp_type": family, key: value}, symmetric=True)
+
+
+@pytest.mark.parametrize("family", ["morgan", "atom_pair", "topological_torsions"])
+def test_atom_and_bond_type_are_rejected_for_oefp_families(family):
+    mols = _mols(["CCO", "CCC"])
+    for key, value in (("atom_type", "AtmNum"), ("bond_type", "Order")):
+        with pytest.raises(TypeError, match=f"{key} does not apply"):
+            _comparisons.build_comparison(
+                mols, "fingerprint", False,
+                {"fp_type": family, key: value}, symmetric=True)
+
+
+@pytest.mark.parametrize("family", ["circular", "tree", "path"])
+def test_parameterised_openeye_types_accept_their_options(family):
+    mols = _mols(["CCO", "CCC"])
+    obj, _, _ = _comparisons.build_comparison(
+        mols, "fingerprint", False,
+        {"fp_type": family, "numbits": 1024, "min_distance": 0,
+         "max_distance": 2, "atom_type": "AtmNum|Arom", "bond_type": "Order"},
+        symmetric=True)
+    assert obj.Size() == 2
+
+
+@pytest.mark.parametrize("key, value", [
+    ("numbits", 1024), ("min_distance", 0), ("max_distance", 2),
+    ("atom_type", "AtmNum"), ("bond_type", "Order")])
+def test_maccs_refuses_every_width_range_and_mask_option(key, value):
+    mols = _mols(["CCO", "CCC"])
+    with pytest.raises(TypeError, match="fixed 166-key fingerprint"):
+        _comparisons.build_comparison(
+            mols, "fingerprint", False,
+            {"fp_type": "maccs", key: value}, symmetric=True)
+
+
+def test_a_negative_routed_value_is_refused_rather_than_read_as_default():
+    """-1 in an oe_* field means OpenEye's default; a caller's -1 must not."""
+    mols = _mols(["CCO", "CCC"])
+    with pytest.raises(OverflowError, match="numbits must be a non-negative"):
+        _comparisons.build_comparison(
+            mols, "fingerprint", False,
+            {"fp_type": "circular", "numbits": -1}, symmetric=True)
+
+
+def test_an_unrecognised_fp_type_is_left_to_the_constructor():
+    mols = _mols(["CCO", "CCC"])
+    with pytest.raises(RuntimeError, match="Unknown OEFP fingerprint type"):
+        _comparisons.build_comparison(
+            mols, "fingerprint", False,
+            {"fp_type": "bogus", "numbits": 1024}, symmetric=True)
+
+
+def test_an_unparseable_atom_type_names_the_string():
+    mols = _mols(["CCO", "CCC"])
+    with pytest.raises(RuntimeError, match="atom_type 'AtomicNumber'"):
+        _comparisons.build_comparison(
+            mols, "fingerprint", False,
+            {"fp_type": "circular", "atom_type": "AtomicNumber"}, symmetric=True)
+
+
+def test_the_factory_class_forwards_atom_and_bond_type():
+    # "Order|InRing" is not circular's default bond type ("Order") and, with
+    # AtmNum atoms, moves the ring/chain pair, so a dropped bond_type forward
+    # changes the distance.
+    mols = _mols(["C1CCCCC1C", "CCCCCCC", "c1ccccc1O"])
+    options = {"fp_type": "circular", "atom_type": "AtmNum", "bond_type": "Order|InRing"}
+    built = oecluster.FingerprintComparison(mols, **options)
+    keyword, _, _ = _comparisons.build_comparison(
+        mols, "fingerprint", False, dict(options), symmetric=True)
+    default = oecluster.FingerprintComparison(mols, fp_type="circular")
+    atom_only = oecluster.FingerprintComparison(
+        mols, fp_type="circular", atom_type="AtmNum")
+    # Each forward is pinned by a distance that moves when it is dropped.
+    assert built.Compare(0, 1) != default.Compare(0, 1)
+    assert built.Compare(0, 1) != atom_only.Compare(0, 1)
+    assert built.Compare(0, 1) == keyword.Compare(0, 1)
 
 
 def test_p_is_rejected_for_a_non_minkowski_metric():
@@ -208,13 +302,13 @@ def test_tversky_weights_are_rejected_for_a_non_tversky_metric():
 def test_an_unknown_family_falls_through_to_the_cpp_error():
     """The explicitness rules must not pre-empt the family validation.
 
-    ``maccs`` is not a family, so ``radius`` has no family to be compared
+    ``nonsense`` is not a family, so ``radius`` has no family to be compared
     against. The C++ constructor owns that message.
     """
     mols = _mols(["CCO", "CCC"])
     with pytest.raises(RuntimeError):
         _comparisons.build_comparison(
-            mols, "fingerprint", False, {"fp_type": "maccs", "radius": 3},
+            mols, "fingerprint", False, {"fp_type": "nonsense", "radius": 3},
             symmetric=True)
 
 
@@ -231,7 +325,7 @@ def test_an_unknown_family_outranks_the_metric_and_storage_rules():
     unsupported = (
         {"fp_type": "nonsense", "p": 3.0},
         {"fp_type": "nonsense", "tversky_alpha": 0.5},
-        {"fp_type": "maccs", "storage": "sparse", "numbits": 4096},
+        {"fp_type": "bogus", "storage": "sparse", "numbits": 4096},
         {"fp_type": "distance_atom_pair", "p": 3.0},
     )
     for kwargs in unsupported:

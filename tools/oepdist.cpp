@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cctype>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -394,7 +395,8 @@ static std::string lowercased(std::string s) {
     return s;
 }
 
-/// Fold user-facing family spellings onto the three OEFP generators.
+/// Fold user-facing family spellings onto the three OEFP generators and the
+/// four OEGraphSim types.
 ///
 /// A third copy of the table in ``normalize_family``
 /// (``src/comparisons/FingerprintComparison.cpp``) and ``_FAMILY_ALIASES``
@@ -414,7 +416,49 @@ static std::string canonical_fingerprint_family(const std::string& fp_type) {
     if (lower == "topological_torsions" || lower == "topological_torsion") {
         return "topological_torsions";
     }
+    if (lower == "circular" || lower == "tree" || lower == "path" || lower == "maccs") {
+        return lower;
+    }
     return "";
+}
+
+/// The OpenEye types that read a width, a range and atom and bond masks.
+static bool is_parameterized_openeye_family(const std::string& family) {
+    return family == "circular" || family == "tree" || family == "path";
+}
+
+static bool is_openeye_family(const std::string& family) {
+    return family == "maccs" || is_parameterized_openeye_family(family);
+}
+
+/// Width of every OEGraphSim MACCS fingerprint, recorded in the sidecar.
+static constexpr unsigned int MACCS166_NUM_BITS = 166;
+
+/// Convert an unsigned option value for an ``oe_*`` field.
+///
+/// Those fields are signed because -1 there means OpenEye's default, so a
+/// value that does not fit an int would otherwise wrap to a negative number,
+/// and 4294967295 would wrap to exactly that -1.
+///
+/// :raises std::runtime_error: If the value does not fit an int.
+static int openeye_option_value(const char* option, unsigned int value) {
+    if (value > static_cast<unsigned int>(std::numeric_limits<int>::max())) {
+        throw std::runtime_error(std::string(option) + " " + std::to_string(value) +
+                                 " is too large for an OpenEye fingerprint");
+    }
+    return static_cast<int>(value);
+}
+
+/// Join family names as "a", "a and b" or "a, b and c".
+static std::string join_families(const std::vector<std::string>& families) {
+    std::string joined;
+    for (size_t i = 0; i < families.size(); ++i) {
+        if (i > 0) {
+            joined += (i + 1 == families.size()) ? " and " : ", ";
+        }
+        joined += families[i];
+    }
+    return joined;
 }
 
 /// Report whether the caller wrote this option on the command line.
@@ -478,36 +522,66 @@ static void reject_inapplicable_fp_options(const CLI::App* cmd, const std::strin
         return;
     }
 
+    // MACCS is a fixed set of 166 structural keys: no width, range or mask.
+    if (family == "maccs") {
+        for (const char* option :
+             {"--numbits", "--min-distance", "--max-distance", "--atom-type", "--bond-type"}) {
+            if (option_was_given(cmd, option)) {
+                throw std::runtime_error(std::string(option) + " does not apply to --fp-type " +
+                                         fp_type +
+                                         ": maccs is a fixed 166-key fingerprint and takes no "
+                                         "parameters. Drop " + option +
+                                         ", or select another --fp-type.");
+            }
+        }
+    }
+
+    if (is_openeye_family(family) && option_was_given(cmd, "--use-chirality")) {
+        throw std::runtime_error(
+            "--use-chirality does not apply to --fp-type " + fp_type +
+            ": OpenEye fingerprints take chirality from Chiral in --atom-type and --bond-type, "
+            "and OpenEye's default atom types include it. Drop --use-chirality, or select "
+            "--fp-type morgan, atom_pair or topological_torsions.");
+    }
+
     struct FamilyRule {
-        const char* option;  ///< Flag that exactly one family reads.
-        const char* owner;   ///< Canonical family that reads it.
+        const char* option;               ///< Flag that only some families read.
+        std::vector<std::string> owners;  ///< Canonical families that read it.
     };
     static const FamilyRule FAMILY_RULES[] = {
-        {"--radius", "morgan"},
-        {"--min-distance", "atom_pair"},
-        {"--max-distance", "atom_pair"},
-        {"--torsion-atom-count", "topological_torsions"},
+        {"--radius", {"morgan"}},
+        {"--min-distance", {"atom_pair", "circular", "tree", "path"}},
+        {"--max-distance", {"atom_pair", "circular", "tree", "path"}},
+        {"--torsion-atom-count", {"topological_torsions"}},
+        {"--atom-type", {"circular", "tree", "path"}},
+        {"--bond-type", {"circular", "tree", "path"}},
     };
 
-    // What the selected family offers in place of the refused option. Every
-    // rule above names a single owning family, so the way out is a single
-    // --fp-type value rather than a choice among several.
+    // What the selected family offers in place of the refused option. maccs
+    // offers nothing, so its way out is to drop the option.
     std::string replacement;
     if (family == "morgan") {
         replacement = "--radius";
-    } else if (family == "atom_pair") {
+    } else if (family == "atom_pair" || is_parameterized_openeye_family(family)) {
         replacement = "--min-distance/--max-distance";
-    } else {
+    } else if (family == "topological_torsions") {
         replacement = "--torsion-atom-count";
     }
 
     for (const FamilyRule& rule : FAMILY_RULES) {
-        if (option_was_given(cmd, rule.option) && family != rule.owner) {
-            throw std::runtime_error(std::string(rule.option) + " does not apply to --fp-type " +
-                                     fp_type + "; it belongs to " + rule.owner + ". Use " +
-                                     replacement + " instead, or select --fp-type " + rule.owner +
-                                     ".");
+        if (!option_was_given(cmd, rule.option) ||
+            std::find(rule.owners.begin(), rule.owners.end(), family) != rule.owners.end()) {
+            continue;
         }
+        const std::string way_out = replacement.empty()
+                                        ? "Drop " + std::string(rule.option)
+                                        : "Use " + replacement + " instead";
+        const std::string select = rule.owners.size() == 1
+                                       ? "select --fp-type " + rule.owners.front()
+                                       : "select one of those families with --fp-type";
+        throw std::runtime_error(std::string(rule.option) + " does not apply to --fp-type " +
+                                 fp_type + "; it belongs to " + join_families(rule.owners) +
+                                 ". " + way_out + ", or " + select + ".");
     }
 }
 
@@ -533,21 +607,36 @@ int main(int argc, char** argv) {
     unsigned int fp_min = 1, fp_max = 30;
     unsigned int fp_torsion_atom_count = 4;
     bool fp_use_chirality = false;
+    std::string fp_atom_type;
+    std::string fp_bond_type;
 
     auto* fp_cmd = app.add_subcommand("fp", "Fingerprint distance");
     AddCommonOpts(fp_cmd, fp_co);
     fp_cmd->add_option("--fp-type", fp_type,
-        "OEFP fingerprint type: morgan, atom_pair, topological_atom_pair, topological_torsions");
+        "Fingerprint type: morgan, atom_pair, topological_atom_pair, topological_torsions "
+        "(OEFP), or circular, tree, path, maccs (OpenEye OEGraphSim)");
     fp_cmd->add_option("--storage", fp_storage,
         "Fingerprint storage: binary, count, sparse, sparse_count");
-    fp_cmd->add_option("--numbits", fp_numbits, "Number of bits");
+    fp_cmd->add_option("--numbits", fp_numbits,
+        "Number of bits (default 2048; circular, tree and path take OpenEye's default "
+        "when not given)");
     fp_cmd->add_option("--radius", fp_radius, "Morgan radius");
-    fp_cmd->add_option("--min-distance", fp_min, "Atom-pair minimum graph distance");
-    fp_cmd->add_option("--max-distance", fp_max, "Atom-pair maximum graph distance");
+    fp_cmd->add_option("--min-distance", fp_min,
+        "Minimum graph distance: atom_pair (default 1), circular radius, or tree/path bonds "
+        "(OpenEye's default when not given)");
+    fp_cmd->add_option("--max-distance", fp_max,
+        "Maximum graph distance: atom_pair (default 30), circular radius, or tree/path bonds "
+        "(OpenEye's default when not given)");
     fp_cmd->add_option("--torsion-atom-count", fp_torsion_atom_count,
         "Path length for topological_torsions");
     fp_cmd->add_flag("--use-chirality", fp_use_chirality,
-        "Encode CIP stereochemistry in atom invariants");
+        "Encode CIP stereochemistry in atom invariants (morgan, atom_pair, topological_torsions)");
+    fp_cmd->add_option("--atom-type", fp_atom_type,
+        "OpenEye atom type expression for circular, tree and path, such as AtmNum|Arom|Chiral "
+        "(OpenEye's default when not given)");
+    fp_cmd->add_option("--bond-type", fp_bond_type,
+        "OpenEye bond type expression for circular, tree and path, such as Order|Chiral "
+        "(OpenEye's default when not given)");
     fp_cmd->add_option("--metric", fp_metric,
         "Scalar metric: tanimoto, dice, manhattan, euclidean, canberra, bray_curtis, and others");
     bool fp_sim = false;
@@ -565,6 +654,25 @@ int main(int argc, char** argv) {
         opts.use_chirality = fp_use_chirality;
         opts.metric = fp_metric;
         opts.similarity = fp_sim;
+        opts.atom_type = fp_atom_type;
+        opts.bond_type = fp_bond_type;
+
+        // circular, tree and path read their width and range from the oe_*
+        // fields, whose -1 default is OpenEye's own default for the type. Only
+        // an option the caller wrote is routed, so an unwritten one takes
+        // OpenEye's value rather than the 2048/1/30 meant for morgan and
+        // atom_pair.
+        if (is_parameterized_openeye_family(canonical_fingerprint_family(fp_type))) {
+            if (option_was_given(fp_cmd, "--numbits")) {
+                opts.oe_numbits = openeye_option_value("--numbits", fp_numbits);
+            }
+            if (option_was_given(fp_cmd, "--min-distance")) {
+                opts.oe_min_distance = openeye_option_value("--min-distance", fp_min);
+            }
+            if (option_was_given(fp_cmd, "--max-distance")) {
+                opts.oe_max_distance = openeye_option_value("--max-distance", fp_max);
+            }
+        }
 
         // Morgan's sparse generators validate a num_bits they never read: with
         // --storage sparse --numbits 0 the constructor raises "Morgan num_bits
@@ -578,16 +686,40 @@ int main(int argc, char** argv) {
             opts.numbits = OECluster::FingerprintOptions().numbits;
         }
 
-        std::string params = "{" + JsonStr("fp_type", fp_type) + ","
-            + JsonStr("storage", fp_storage) + ","
-            + JsonNum("numbits", fp_numbits) + ","
-            + JsonNum("radius", fp_radius) + ","
-            + JsonNum("min_distance", fp_min) + ","
-            + JsonNum("max_distance", fp_max) + ","
-            + JsonNum("torsion_atom_count", fp_torsion_atom_count) + ","
-            + JsonBool("use_chirality", fp_use_chirality) + ","
-            + JsonStr("metric", fp_metric) + ","
-            + JsonBool("similarity", fp_sim) + "}";
+        // Called only after the constructor has accepted opts: the resolver
+        // then cannot raise, and the sidecar records the values the
+        // fingerprints were built with.
+        auto sidecar_params = [&]() {
+            const std::string family = canonical_fingerprint_family(fp_type);
+            unsigned int numbits = fp_numbits;
+            unsigned int min_distance = fp_min;
+            unsigned int max_distance = fp_max;
+            std::string atom_type;
+            std::string bond_type;
+            if (is_parameterized_openeye_family(family)) {
+                const OECluster::FingerprintOptions resolved =
+                    OECluster::resolve_openeye_fingerprint_options(opts);
+                numbits = static_cast<unsigned int>(resolved.oe_numbits);
+                min_distance = static_cast<unsigned int>(resolved.oe_min_distance);
+                max_distance = static_cast<unsigned int>(resolved.oe_max_distance);
+                atom_type = resolved.atom_type;
+                bond_type = resolved.bond_type;
+            } else if (family == "maccs") {
+                numbits = MACCS166_NUM_BITS;
+            }
+            return "{" + JsonStr("fp_type", fp_type) + ","
+                + JsonStr("storage", fp_storage) + ","
+                + JsonNum("numbits", numbits) + ","
+                + JsonNum("radius", fp_radius) + ","
+                + JsonNum("min_distance", min_distance) + ","
+                + JsonNum("max_distance", max_distance) + ","
+                + JsonNum("torsion_atom_count", fp_torsion_atom_count) + ","
+                + JsonBool("use_chirality", fp_use_chirality) + ","
+                + JsonStr("atom_type", atom_type) + ","
+                + JsonStr("bond_type", bond_type) + ","
+                + JsonStr("metric", fp_metric) + ","
+                + JsonBool("similarity", fp_sim) + "}";
+        };
 
         if (fp_co.input2.empty()) {
             auto ms = ReadMolsProgress(fp_co.input1, fp_co);
@@ -606,7 +738,7 @@ int main(int argc, char** argv) {
             // ``_build_fingerprint``.
             reject_inapplicable_fp_options(fp_cmd, fp_type, fp_storage);
             OEPDist::OutputMetadata meta{
-                "pdist", "fingerprint", params, ms.labels, ms.labels};
+                "pdist", "fingerprint", sidecar_params(), ms.labels, ms.labels};
             exit_code = run_pdist(comparison, fp_co.output, meta,
                 fp_co.num_threads, fp_co.chunk_size,
                 fp_co.cutoff, fp_co.progress());
@@ -630,7 +762,7 @@ int main(int argc, char** argv) {
             // Ordered as in the pdist branch above, and for the same reason.
             reject_inapplicable_fp_options(fp_cmd, fp_type, fp_storage);
             OEPDist::OutputMetadata meta{
-                "cdist", "fingerprint", params, sa.labels, sb.labels};
+                "cdist", "fingerprint", sidecar_params(), sa.labels, sb.labels};
             exit_code = run_cdist(comparison, sa.ptrs.size(), fp_co.output, meta,
                 fp_co.num_threads, fp_co.chunk_size,
                 fp_co.cutoff, fp_co.progress());

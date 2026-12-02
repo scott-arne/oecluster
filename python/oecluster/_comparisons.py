@@ -275,6 +275,50 @@ def items_named_by_set(*sets):
         raise
 
 
+# The per-molecule failure FingerprintComparison raises for an OpenEye type,
+# "Failed to generate the OpenEye '<family>' fingerprint for molecule <i>:
+# <detail>" (src/comparisons/FingerprintComparison.cpp). <i> counts across the
+# concatenated molecule list.
+_FINGERPRINT_MOLECULE_ERROR = re.compile(
+    r"\A(Failed to generate the OpenEye '[^']*' fingerprint for molecule )(\d+)(: .*)\Z",
+    re.DOTALL)
+
+
+@contextlib.contextmanager
+def molecules_named_by_set(*sets):
+    """
+    Name the input set in a fingerprint generation failure raised inside.
+
+    ``cdist`` builds one comparison over ``items_a + items_b``, so the C++
+    constructor's "for molecule 3" counts across both sets. Given a three
+    molecule first set, an empty first molecule of the second set is reported
+    as "for molecule 0 of the second set".
+
+    Only a plain ``RuntimeError`` with that constructor message is rewritten,
+    and the original is chained as its cause; anything else, and an index past
+    the last set, is re-raised as it was.
+
+    :param sets: ``(ordinal, size)`` pairs, one per set the guarded step was
+        given, in the order it concatenated them, such as ``("first", 3)``.
+    :raises RuntimeError: The rewritten message, raised from the original.
+    """
+    try:
+        yield
+    except RuntimeError as exc:
+        match = (_FINGERPRINT_MOLECULE_ERROR.match(str(exc))
+                 if type(exc) is RuntimeError else None)
+        if match is None:
+            raise
+        index = int(match.group(2))
+        for ordinal, size in sets:
+            if index < size:
+                raise RuntimeError(
+                    f"{match.group(1)}{index} of the {ordinal} set"
+                    f"{match.group(3)}") from exc
+            index -= size
+        raise
+
+
 def build_comparison(items, comparison, similarity, kwargs, *, symmetric):
     """
     Build a C++ comparison object from items and a comparison name.
@@ -320,6 +364,8 @@ _FINGERPRINT_KEYS = (
     'max_distance',
     'torsion_atom_count',
     'use_chirality',
+    'atom_type',
+    'bond_type',
     'p',
     'tversky_alpha',
     'tversky_beta',
@@ -328,9 +374,10 @@ _FINGERPRINT_KEYS = (
 
 _SPARSE_STORAGES = ('sparse', 'sparse_count')
 
-# Mirrors normalize_family in src/comparisons/FingerprintComparison.cpp:124.
-# The C++ constructor folds these spellings onto three generators; a rule
-# keyed on the raw spelling would let an alias skip the family checks.
+# Mirrors normalize_family in src/comparisons/FingerprintComparison.cpp. The
+# C++ constructor folds these spellings onto three OEFP generators and four
+# OEGraphSim types; a rule keyed on the raw spelling would let an alias skip
+# the family checks.
 _FAMILY_ALIASES = {
     'morgan': 'morgan',
     'atom_pair': 'atom_pair',
@@ -338,21 +385,52 @@ _FAMILY_ALIASES = {
     'topological_atom_pair': 'atom_pair',
     'topological_torsions': 'topological_torsions',
     'topological_torsion': 'topological_torsions',
+    'circular': 'circular',
+    'tree': 'tree',
+    'path': 'path',
+    'maccs': 'maccs',
 }
+
+_OEFP_FAMILIES = ('morgan', 'atom_pair', 'topological_torsions')
+
+# The OpenEye types that read a width, a range and atom and bond masks.
+_OPENEYE_PARAMETERIZED = ('circular', 'tree', 'path')
+
+_OPENEYE_FAMILIES = _OPENEYE_PARAMETERIZED + ('maccs',)
 
 # Which families read each per-family option, and which option replaces it for
 # a family that does not. Keyed on canonical families only.
 _FAMILY_ONLY_KEYS = {
     'radius': ('morgan',),
-    'min_distance': ('atom_pair',),
-    'max_distance': ('atom_pair',),
+    'min_distance': ('atom_pair',) + _OPENEYE_PARAMETERIZED,
+    'max_distance': ('atom_pair',) + _OPENEYE_PARAMETERIZED,
     'torsion_atom_count': ('topological_torsions',),
+    'atom_type': _OPENEYE_PARAMETERIZED,
+    'bond_type': _OPENEYE_PARAMETERIZED,
 }
 
+# None: maccs has no option to offer in place of a refused one.
 _FAMILY_REPLACEMENT = {
     'morgan': 'radius',
     'atom_pair': 'min_distance/max_distance',
     'topological_torsions': 'torsion_atom_count',
+    'circular': 'min_distance/max_distance',
+    'tree': 'min_distance/max_distance',
+    'path': 'min_distance/max_distance',
+    'maccs': None,
+}
+
+# MACCS is a fixed set of 166 structural keys: no width, range or mask.
+_MACCS_REFUSED_KEYS = (
+    'numbits', 'min_distance', 'max_distance', 'atom_type', 'bond_type')
+
+# Where a named option goes for circular, tree and path. C++ keeps these in
+# separate fields because it cannot tell a set numbits from its 2048 default,
+# and OpenEye's defaults differ; only this layer knows what the caller named.
+_OPENEYE_ROUTED_KEYS = {
+    'numbits': 'oe_numbits',
+    'min_distance': 'oe_min_distance',
+    'max_distance': 'oe_max_distance',
 }
 
 _METRIC_ONLY_KEYS = {
@@ -575,6 +653,48 @@ def canonical_fingerprint_family(fp_type):
     return _FAMILY_ALIASES.get(_default_selector(fp_type, 'morgan', 'fp_type'))
 
 
+def _routing_family(fp_type):
+    """Return the canonical family for routing, or ``None``. Never raises.
+
+    Routing runs before the C++ constructor, so unlike
+    :func:`canonical_fingerprint_family` it must not refuse a non-string: that
+    value has to reach the SWIG setter, which refuses it with its own message.
+    An unrecognised spelling is not routed either; the constructor then refuses
+    it by name.
+
+    :param fp_type: The family as the caller gave it.
+    :returns: The canonical family, or ``None``.
+    """
+    if not isinstance(fp_type, str):
+        return None
+    return _FAMILY_ALIASES.get(fp_type.lower())
+
+
+def _set_openeye_field(opts, key, value):
+    """Write a named ``numbits``/``min_distance``/``max_distance`` to its ``oe_*`` field.
+
+    -1 in an ``oe_*`` field means OpenEye's default, so a negative value is
+    refused here, as the unsigned shared field's setter would refuse it,
+    instead of being read as "use the default".
+
+    :param opts: The ``FingerprintOptions`` being built.
+    :param key: The option name the caller used.
+    :param value: The value the caller gave.
+    :raises OverflowError: If ``value`` is a negative integer.
+    """
+    if isinstance(value, int) and value < 0:
+        raise OverflowError(f"{key} must be a non-negative integer; got {value}")
+    setattr(opts, _OPENEYE_ROUTED_KEYS[key], value)
+
+
+def _quoted_families(families):
+    """Join family names as ``'a'``, ``'a' and 'b'`` or ``'a', 'b' and 'c'``."""
+    names = [repr(family) for family in families]
+    if len(names) == 1:
+        return names[0]
+    return f"{', '.join(names[:-1])} and {names[-1]}"
+
+
 def numbits_is_inapplicable(named, storage):
     """Report whether an explicitly named ``numbits`` has no meaning here.
 
@@ -606,8 +726,11 @@ def reject_inapplicable_fingerprint_kwargs(named, *, fp_type, storage, metric):
     it inert, and offers a way out -- a replacement option to pass, or the
     setting to change.
 
-    ``use_chirality`` applies to all three families and is never rejected.
-    Six spellings fold onto those three; see ``_FAMILY_ALIASES``.
+    ``use_chirality`` applies to the three OEFP families and is refused for
+    the four OpenEye types, which take chirality from ``Chiral`` in
+    ``atom_type`` and ``bond_type``. ``maccs`` refuses every width, range and
+    mask option. Ten spellings fold onto seven families; see
+    ``_FAMILY_ALIASES``.
 
     Every rule here is advisory: it reports an option C++ accepts and silently
     ignores. Callers reach this function only after the C++ constructor has
@@ -635,22 +758,37 @@ def reject_inapplicable_fingerprint_kwargs(named, *, fp_type, storage, metric):
             f"numeric metric such as 'manhattan': the default 'tanimoto' is a "
             f"bit-set metric and counted storage refuses it.")
 
+    if family == 'maccs':
+        for key in _MACCS_REFUSED_KEYS:
+            if key in named:
+                raise TypeError(
+                    f"{key} does not apply to fp_type={spelling!r}: maccs is "
+                    f"a fixed 166-key fingerprint and takes no parameters. "
+                    f"Drop {key}, or select another fp_type.")
+
+    if family in _OPENEYE_FAMILIES and 'use_chirality' in named:
+        raise TypeError(
+            f"use_chirality does not apply to fp_type={spelling!r}: OpenEye "
+            f"fingerprints take chirality from 'Chiral' in atom_type and "
+            f"bond_type, and OpenEye's default atom types include it. Drop "
+            f"use_chirality, or select one of "
+            f"{_quoted_families(_OEFP_FAMILIES)}.")
+
     # A family C++ accepted but this module does not know yields family=None.
     # Standing aside then makes the alias table's staleness benign in both
     # directions: an unknown family loses its advisory rules and nothing else.
     # Firing instead would reject a key against a family we cannot name.
     for key, families in (() if family is None else _FAMILY_ONLY_KEYS.items()):
         if key in named and family not in families:
-            # Every current entry names exactly one family, so the plural was
-            # always wrong; deriving it keeps the sentence correct if a tuple
-            # grows a second family.
             tail = ("or select that family."
                     if len(families) == 1
                     else "or select one of those families.")
+            replacement = _FAMILY_REPLACEMENT[family]
+            way_out = (f"Use {replacement} instead" if replacement
+                       else f"Drop {key}")
             raise TypeError(
                 f"{key} does not apply to fp_type={spelling!r}; it belongs "
-                f"to {' and '.join(repr(f) for f in families)}. Use "
-                f"{_FAMILY_REPLACEMENT[family]} instead, {tail}")
+                f"to {_quoted_families(families)}. {way_out}, {tail}")
 
     for key, owner in _METRIC_ONLY_KEYS.items():
         if key in named and metric_name != owner:
@@ -669,9 +807,18 @@ def _build_fingerprint(items, similarity, kwargs, symmetric):
 
     opts = FingerprintOptions()
     opts.similarity = similarity
+    # circular, tree and path read their width and range from the oe_* fields,
+    # whose -1 default is OpenEye's own default for the type. Only a named
+    # option is routed, so an unnamed one takes OpenEye's value rather than
+    # the 2048-bit width and the atom-pair 1-30 range.
+    routed = _routing_family(kwargs.get('fp_type')) in _OPENEYE_PARAMETERIZED
     for key in _FINGERPRINT_KEYS:
         if key in kwargs:
-            _set_if_given(opts, key, kwargs.pop(key))
+            value = kwargs.pop(key)
+            if routed and key in _OPENEYE_ROUTED_KEYS and value is not None:
+                _set_openeye_field(opts, key, value)
+            else:
+                _set_if_given(opts, key, value)
     if kwargs:
         raise TypeError(
             f"Unknown kwargs for fingerprint comparison: {list(kwargs)}")

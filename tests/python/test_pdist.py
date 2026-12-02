@@ -86,8 +86,8 @@ def test_pdist_fingerprint_metric_kwarg():
     assert np.all(arr >= 0.0)
 
 
-def test_pdist_fingerprint_removed_openeye_type_raises():
-    """OpenEye fingerprint families are not accepted by oecluster fingerprints."""
+def test_pdist_fingerprint_lingo_raises():
+    """lingo is variable-width, so it cannot enter a fixed-width batch."""
     import oecluster
     from openeye import oechem
 
@@ -95,8 +95,140 @@ def test_pdist_fingerprint_removed_openeye_type_raises():
     oechem.OESmilesToMol(mols[0], "C")
     oechem.OESmilesToMol(mols[1], "CC")
 
-    with pytest.raises(Exception, match="OpenEye fingerprint type"):
-        oecluster.pdist(mols, "fingerprint", fp_type="circular")
+    with pytest.raises(RuntimeError, match="not a fixed-width bit vector"):
+        oecluster.pdist(mols, "fingerprint", fp_type="lingo")
+
+
+_OPENEYE_FP_TYPES = {
+    "circular": "OEFPType_Circular",
+    "tree": "OEFPType_Tree",
+    "path": "OEFPType_Path",
+    "maccs": "OEFPType_MACCS166",
+}
+
+_SMALL_SMILES = ["c1ccccc1", "c1ccc(O)cc1", "CCCCCCCC", "c1ccncc1"]
+
+# Drug-sized molecules: at narrow widths their fingerprints collide, which is
+# what makes a width or range observable in the distances.
+_DRUG_SMILES = [
+    "CC(=O)Oc1ccccc1C(=O)O",
+    "Cn1cnc2c1c(=O)n(C)c(=O)n2C",
+    "CC(C)Cc1ccc(cc1)C(C)C(=O)O",
+    "CC(=O)Nc1ccc(O)cc1",
+]
+
+
+def _oe_mols(smiles):
+    from openeye import oechem
+
+    mols = []
+    for smi in smiles:
+        mol = oechem.OEGraphMol()
+        assert oechem.OESmilesToMol(mol, smi)
+        mols.append(mol)
+    return mols
+
+
+def _oe_distances(mols, make):
+    """Condensed ``1 - OETanimoto`` over fingerprints built by ``make(fp, mol)``."""
+    from openeye import oegraphsim
+
+    fps = []
+    for mol in mols:
+        fp = oegraphsim.OEFingerPrint()
+        assert make(fp, mol)
+        fps.append(fp)
+    return 1.0 - np.array([
+        oegraphsim.OETanimoto(fps[i], fps[j])
+        for i, j in itertools.combinations(range(len(fps)), 2)])
+
+
+def _oe_defaults(type_name):
+    from openeye import oegraphsim
+
+    return oegraphsim.OEFPTypeParams(
+        oegraphsim.OEGetFPType(getattr(oegraphsim, type_name)))
+
+
+@pytest.mark.parametrize("family", sorted(_OPENEYE_FP_TYPES))
+def test_pdist_openeye_fingerprint_matches_oetanimoto(family):
+    import oecluster
+    from openeye import oegraphsim
+
+    mols = _oe_mols(_SMALL_SMILES)
+    fptype = getattr(oegraphsim, _OPENEYE_FP_TYPES[family])
+    expected = _oe_distances(
+        mols, lambda fp, mol: oegraphsim.OEMakeFP(fp, mol, fptype))
+
+    distance = np.asarray(oecluster.pdist(mols, "fingerprint", fp_type=family))
+    similarity = np.asarray(oecluster.pdist(
+        mols, "fingerprint", fp_type=family, similarity=True))
+    # OETanimoto returns a float, hence the 1e-7 tolerance.
+    np.testing.assert_allclose(distance, expected, rtol=0, atol=1e-7)
+    np.testing.assert_allclose(similarity, 1.0 - expected, rtol=0, atol=1e-7)
+
+
+def test_pdist_named_numbits_sets_the_circular_width():
+    import oecluster
+    from openeye import oegraphsim
+
+    p = _oe_defaults("OEFPType_Circular")
+    mols = _oe_mols(_DRUG_SMILES)
+
+    def oe_distances(numbits):
+        return _oe_distances(mols, lambda fp, mol: oegraphsim.OEMakeCircularFP(
+            fp, mol, numbits, p.GetMinDistance(), p.GetMaxDistance(),
+            p.GetAtomTypes(), p.GetBondTypes()))
+
+    narrow = oe_distances(16)
+    # Without this the test could not fail: if 16 bits and the default width
+    # gave the same distances, a numbits that never reached OEGraphSim would
+    # pass the assertion below.
+    assert not np.allclose(narrow, oe_distances(p.GetNumBits()), rtol=0, atol=1e-7)
+
+    got = np.asarray(oecluster.pdist(
+        mols, "fingerprint", fp_type="circular", numbits=16))
+    np.testing.assert_allclose(got, narrow, rtol=0, atol=1e-7)
+
+
+def test_pdist_named_max_distance_sets_the_tree_range():
+    import oecluster
+    from openeye import oegraphsim
+
+    p = _oe_defaults("OEFPType_Tree")
+    mols = _oe_mols(_DRUG_SMILES)
+
+    def oe_distances(max_distance):
+        return _oe_distances(mols, lambda fp, mol: oegraphsim.OEMakeTreeFP(
+            fp, mol, p.GetNumBits(), p.GetMinDistance(), max_distance,
+            p.GetAtomTypes(), p.GetBondTypes()))
+
+    short = oe_distances(1)
+    assert not np.allclose(short, oe_distances(p.GetMaxDistance()), rtol=0, atol=1e-7)
+
+    got = np.asarray(oecluster.pdist(
+        mols, "fingerprint", fp_type="tree", max_distance=1))
+    np.testing.assert_allclose(got, short, rtol=0, atol=1e-7)
+
+
+def test_pdist_atom_type_reaches_the_circular_generator():
+    import oecluster
+    from openeye import oegraphsim
+
+    p = _oe_defaults("OEFPType_Circular")
+    mols = _oe_mols(_DRUG_SMILES)
+
+    def oe_distances(atom_mask):
+        return _oe_distances(mols, lambda fp, mol: oegraphsim.OEMakeCircularFP(
+            fp, mol, p.GetNumBits(), p.GetMinDistance(), p.GetMaxDistance(),
+            atom_mask, p.GetBondTypes()))
+
+    coarse = oe_distances(oegraphsim.OEGetFPAtomType("AtmNum"))
+    assert not np.allclose(coarse, oe_distances(p.GetAtomTypes()), rtol=0, atol=1e-7)
+
+    got = np.asarray(oecluster.pdist(
+        mols, "fingerprint", fp_type="circular", atom_type="AtmNum"))
+    np.testing.assert_allclose(got, coarse, rtol=0, atol=1e-7)
 
 
 def test_pdist_fingerprint_rejects_openeye_mask_kwargs():
