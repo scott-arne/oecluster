@@ -1696,8 +1696,9 @@ Append to `tests/cli/oepdist_fp_behavior.cmake`:
 
 ```cmake
 
-# The OpenEye types run end to end, and --atom-type, --numbits and
-# --max-distance reach OEGraphSim rather than only the sidecar.
+# The OpenEye types run end to end, and --atom-type and --max-distance reach
+# OEGraphSim rather than only the sidecar. (--numbits reaching it is pinned by
+# the replaced_width refusal in oepdist_fp_explicitness.cmake.)
 hash_fp(circular_digest mols.smi circular --fp-type circular)
 hash_fp(circular_atomic_digest mols.smi circular_atomic --fp-type circular --atom-type AtmNum)
 expect_different(--atom-type "${circular_digest}" "${circular_atomic_digest}")
