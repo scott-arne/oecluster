@@ -1068,6 +1068,9 @@ TEST_F(FingerprintComparisonTest, OpenEyeConstructorRefusesAValueOEGraphSimWould
         comparison_error_message([&] { FingerprintComparison comparison(mols_, opts); });
     EXPECT_NE(message.find("numbits=4096"), std::string::npos) << message;
     EXPECT_NE(message.find("requested 8"), std::string::npos) << message;
+    // The option is at fault, not the first molecule the generator saw.
+    EXPECT_EQ(message.find("molecule 0"), std::string::npos) << message;
+    EXPECT_NE(message.find("Fingerprint type 'path'"), std::string::npos) << message;
 }
 
 TEST_F(FingerprintComparisonTest, OpenEyeConstructorRunsTheResolverChecks) {

@@ -99,13 +99,21 @@ expect_param("${circular}" circular atom_type "AtmNum|Arom|Chiral|FCharge|HCount
 expect_param("${circular}" circular bond_type Order)
 
 run_fp(circular_set circular_set
-       --fp-type circular --numbits 1024 --max-distance 3
+       --fp-type circular --numbits 1024 --min-distance 1 --max-distance 3
        --atom-type DefaultTreeAtom --bond-type "Order|Chiral")
 expect_param("${circular_set}" circular_set numbits 1024)
-expect_param("${circular_set}" circular_set min_distance 0)
+expect_param("${circular_set}" circular_set min_distance 1)
 expect_param("${circular_set}" circular_set max_distance 3)
 expect_param("${circular_set}" circular_set atom_type "AtmNum|Arom|Chiral|FCharge|HvyDeg|Hyb")
 expect_param("${circular_set}" circular_set bond_type "Order|Chiral")
+
+run_fp(path path --fp-type path)
+expect_param("${path}" path fp_type path)
+expect_param("${path}" path numbits 4096)
+expect_param("${path}" path min_distance 0)
+expect_param("${path}" path max_distance 5)
+expect_param("${path}" path atom_type "AtmNum|Arom|Chiral|FCharge|HvyDeg|Hyb|EqHalo")
+expect_param("${path}" path bond_type "Order|Chiral")
 
 run_fp(maccs maccs --fp-type maccs)
 expect_param("${maccs}" maccs fp_type maccs)

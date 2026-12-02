@@ -233,9 +233,17 @@ static std::vector<OEFP::OEFP> make_binary_fingerprints(
             try {
                 fingerprints.push_back(detail::make_openeye_fingerprint(*mols[i], family, opts));
             } catch (const ComparisonError& error) {
+                // A replaced-value refusal is about the option, not the
+                // molecule that happened to be first, so it is not indexed.
+                // The prefix is the one OpenEyeFingerprint.cpp's
+                // require_honoured writes.
+                const std::string detail_text = error.what();
+                if (detail_text.rfind("OEGraphSim built ", 0) == 0) {
+                    throw ComparisonError("Fingerprint type '" + family + "': " + detail_text);
+                }
                 throw ComparisonError("Failed to generate the OpenEye '" + family +
                                       "' fingerprint for molecule " + std::to_string(i) + ": " +
-                                      error.what());
+                                      detail_text);
             }
         }
     } else {

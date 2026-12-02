@@ -71,9 +71,11 @@ with toolkit 2026.1 they are:
 `--atom-type` and `--bond-type` take OpenEye's type names joined by `|`, or a
 preset such as `DefaultCircularAtom`. `oepdist` refuses a value OEGraphSim
 would replace with one of its own (a width outside 16-65535, a circular radius
-above 10), refuses an input containing an empty molecule, and writes the values
+above 10, or a tree/path maximum bond count above 20), refuses an input containing an empty molecule, and writes the values
 the fingerprints were built with, including `atom_type` and `bond_type`, to the
-sidecar. `lingo` is not supported: its width varies from molecule to molecule.
+sidecar. With `--sim`, two fingerprints with no bits set (hydrogen-only
+molecules) score similarity 0 where `OEGraphSim::OETanimoto` gives 1; distance
+output is unaffected. `lingo` is not supported: its width varies from molecule to molecule.
 
 An option only some families read is refused by the others rather than
 ignored: `--radius` belongs to `morgan`; `--min-distance` and `--max-distance`

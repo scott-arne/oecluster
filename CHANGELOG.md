@@ -10,7 +10,9 @@ This file starts at 5.0.0; earlier releases are not recorded here.
   OpenEye fingerprint types `circular`, `tree`, `path` and `maccs` again.**
   OEGraphSim generates the fingerprints and OEFP scores them, so every metric
   available for binary storage applies, and Tanimoto matches
-  `OEGraphSim::OETanimoto`. A width, range or atom or bond type that is not
+  `OEGraphSim::OETanimoto`, except that two fingerprints with no bits set (the
+  fingerprints of hydrogen-only molecules) score similarity 0 here where
+  `OETanimoto` gives 1; distance mode is unaffected. A width, range or atom or bond type that is not
   given takes OpenEye's default for the type, read from the installed toolkit
   (4096 bits for `circular`, `tree` and `path` with toolkit 2026.1).
   `numbits`, `min_distance` and `max_distance` (`--numbits`, `--min-distance`,
@@ -18,7 +20,8 @@ This file starts at 5.0.0; earlier releases are not recorded here.
   (`--atom-type`, `--bond-type`) take OpenEye type expressions such as
   `AtmNum|Arom|Chiral`. The OpenEye types accept `storage='binary'` only. A
   value OEGraphSim would replace with one of its own (a width outside
-  16-65535, a circular radius above 10) is refused, as is an input containing
+  16-65535, a circular radius above 10, or a tree/path maximum bond count
+  above 20) is refused, as is an input containing
   an empty molecule. The `oepdist` sidecar records the values the fingerprints
   were built with and gains `atom_type` and `bond_type`. `lingo` stays
   unsupported, because its width varies from molecule to molecule.

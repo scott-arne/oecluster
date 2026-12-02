@@ -30,7 +30,8 @@ namespace OECluster {
  * range from the ``oe_*`` fields rather than from ``numbits``,
  * ``min_distance`` and ``max_distance``: C++ cannot tell a set ``numbits``
  * from its 2048 default, and OpenEye's own defaults differ by type. ``maccs``
- * reads none of them. See resolve_openeye_fingerprint_options().
+ * reads none of them. An ``oe_*`` field left unset takes OpenEye's default
+ * for the type.
  */
 struct FingerprintOptions {
     /// morgan, atom_pair, topological_atom_pair, topological_torsions (OEFP);

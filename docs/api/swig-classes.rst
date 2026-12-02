@@ -200,7 +200,8 @@ the SWIG-generated ones come from the C++ documentation, and a few are set in
       range from the ``oe_*`` fields rather than from ``numbits``,
       ``min_distance`` and ``max_distance``: C++ cannot tell a set ``numbits``
       from its 2048 default, and OpenEye's own defaults differ by type. ``maccs``
-      reads none of them. See resolve_openeye_fingerprint_options().
+      reads none of them. An ``oe_*`` field left unset takes OpenEye's default
+      for the type.
 
    .. py:attribute:: atom_type
 

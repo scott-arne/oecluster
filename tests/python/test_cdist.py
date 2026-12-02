@@ -408,3 +408,26 @@ def test_cdist_accepts_a_numpy_integer_num_threads():
     expected = oecluster.cdist(mols, mols, "fingerprint", num_threads=2)
     got = oecluster.cdist(mols, mols, "fingerprint", num_threads=np.int64(2))  # pyright: ignore[reportArgumentType]
     np.testing.assert_array_equal(got.matrix, expected.matrix)
+
+
+def test_cdist_names_the_set_of_an_empty_molecule_for_openeye_fingerprints():
+    """The comparison is built over ``a + b``, so its own message counts
+    across both sets; the caller needs the set and the position in it."""
+    from openeye import oechem
+
+    import oecluster
+
+    def mol(smiles):
+        out = oechem.OEGraphMol()
+        oechem.OESmilesToMol(out, smiles)
+        return out
+
+    a = [mol("CCO"), mol("CCN"), mol("CCC")]
+    with pytest.raises(RuntimeError, match=r"molecule 0 of the second set") as second:
+        oecluster.cdist(a, [oechem.OEGraphMol()], "fingerprint", fp_type="circular")
+    assert "molecule 3" not in str(second.value)
+
+    with pytest.raises(RuntimeError, match=r"molecule 1 of the first set") as first:
+        oecluster.cdist([a[0], oechem.OEGraphMol()], [a[1]], "fingerprint",
+                        fp_type="path")
+    assert "OpenEye 'path' fingerprint" in str(first.value)

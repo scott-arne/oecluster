@@ -2804,7 +2804,8 @@ def cdist(items_a, items_b, comparison, *,
             f"for the {comparison!r} comparison left {n_a} item(s) in set A "
             f"and {n_b} in set B")
 
-    with _comparisons.items_named_by_set(("items_a", n_a), ("items_b", n_b)):
+    with _comparisons.items_named_by_set(("items_a", n_a), ("items_b", n_b)), \
+            _comparisons.molecules_named_by_set(("first", n_a), ("second", n_b)):
         comparison_obj, comparison_name, params = _comparisons.build_comparison(
             a + b, comparison, similarity, kwargs, symmetric=False)
     if excluded_a:

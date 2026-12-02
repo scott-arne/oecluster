@@ -259,17 +259,20 @@ def test_an_unparseable_atom_type_names_the_string():
 
 
 def test_the_factory_class_forwards_atom_and_bond_type():
-    mols = _mols(["c1ccccc1O", "CCCCCCCC"])
-    built = oecluster.FingerprintComparison(
-        mols, fp_type="circular", atom_type="AtmNum", bond_type="Order")
+    # "Order|InRing" is not circular's default bond type ("Order") and, with
+    # AtmNum atoms, moves the ring/chain pair, so a dropped bond_type forward
+    # changes the distance.
+    mols = _mols(["C1CCCCC1C", "CCCCCCC", "c1ccccc1O"])
+    options = {"fp_type": "circular", "atom_type": "AtmNum", "bond_type": "Order|InRing"}
+    built = oecluster.FingerprintComparison(mols, **options)
     keyword, _, _ = _comparisons.build_comparison(
-        mols, "fingerprint", False,
-        {"fp_type": "circular", "atom_type": "AtmNum", "bond_type": "Order"},
-        symmetric=True)
+        mols, "fingerprint", False, dict(options), symmetric=True)
     default = oecluster.FingerprintComparison(mols, fp_type="circular")
-    # atom_type changes this distance, so a factory that dropped it would
-    # fail the equality below.
+    atom_only = oecluster.FingerprintComparison(
+        mols, fp_type="circular", atom_type="AtmNum")
+    # Each forward is pinned by a distance that moves when it is dropped.
     assert built.Compare(0, 1) != default.Compare(0, 1)
+    assert built.Compare(0, 1) != atom_only.Compare(0, 1)
     assert built.Compare(0, 1) == keyword.Compare(0, 1)
 
 

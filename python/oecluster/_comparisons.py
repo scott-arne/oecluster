@@ -275,6 +275,50 @@ def items_named_by_set(*sets):
         raise
 
 
+# The per-molecule failure FingerprintComparison raises for an OpenEye type,
+# "Failed to generate the OpenEye '<family>' fingerprint for molecule <i>:
+# <detail>" (src/comparisons/FingerprintComparison.cpp). <i> counts across the
+# concatenated molecule list.
+_FINGERPRINT_MOLECULE_ERROR = re.compile(
+    r"\A(Failed to generate the OpenEye '[^']*' fingerprint for molecule )(\d+)(: .*)\Z",
+    re.DOTALL)
+
+
+@contextlib.contextmanager
+def molecules_named_by_set(*sets):
+    """
+    Name the input set in a fingerprint generation failure raised inside.
+
+    ``cdist`` builds one comparison over ``items_a + items_b``, so the C++
+    constructor's "for molecule 3" counts across both sets. Given a three
+    molecule first set, an empty first molecule of the second set is reported
+    as "for molecule 0 of the second set".
+
+    Only a plain ``RuntimeError`` with that constructor message is rewritten,
+    and the original is chained as its cause; anything else, and an index past
+    the last set, is re-raised as it was.
+
+    :param sets: ``(ordinal, size)`` pairs, one per set the guarded step was
+        given, in the order it concatenated them, such as ``("first", 3)``.
+    :raises RuntimeError: The rewritten message, raised from the original.
+    """
+    try:
+        yield
+    except RuntimeError as exc:
+        match = (_FINGERPRINT_MOLECULE_ERROR.match(str(exc))
+                 if type(exc) is RuntimeError else None)
+        if match is None:
+            raise
+        index = int(match.group(2))
+        for ordinal, size in sets:
+            if index < size:
+                raise RuntimeError(
+                    f"{match.group(1)}{index} of the {ordinal} set"
+                    f"{match.group(3)}") from exc
+            index -= size
+        raise
+
+
 def build_comparison(items, comparison, similarity, kwargs, *, symmetric):
     """
     Build a C++ comparison object from items and a comparison name.
@@ -766,7 +810,7 @@ def _build_fingerprint(items, similarity, kwargs, symmetric):
     # circular, tree and path read their width and range from the oe_* fields,
     # whose -1 default is OpenEye's own default for the type. Only a named
     # option is routed, so an unnamed one takes OpenEye's value rather than
-    # the 2048 bits and 1-30 range meant for morgan and atom_pair.
+    # the 2048-bit width and the atom-pair 1-30 range.
     routed = _routing_family(kwargs.get('fp_type')) in _OPENEYE_PARAMETERIZED
     for key in _FINGERPRINT_KEYS:
         if key in kwargs:
