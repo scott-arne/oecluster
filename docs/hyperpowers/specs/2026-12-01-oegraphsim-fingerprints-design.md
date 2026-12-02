@@ -1,0 +1,240 @@
+# OpenEye (OEGraphSim) fingerprint types in FingerprintComparison
+
+## Goal
+
+Restore the OpenEye-native fingerprint types `circular`, `tree`, `path` and
+`maccs` to `FingerprintComparison`, the `pdist`/`cdist`/`FingerprintComparison`
+Python surface and `oepdist fp`. They were removed in 3.3.0 when the
+fingerprint backend moved from OEGraphSim to OEFP. `lingo` stays unsupported.
+
+## Background
+
+- Since 3.3.0, `FingerprintComparison` builds fingerprints only with OEFP's
+  Morgan, AtomPair and TopologicalTorsion generators, and
+  `normalize_family` (`src/comparisons/FingerprintComparison.cpp:125`) refuses
+  the five OpenEye names as "no longer supported".
+- oefp 0.3.0, the exact version oecluster pins, provides
+  `OEFP::FromOEFingerPrint` (`oefp/openeye.h`), which copies an
+  `OEGraphSim::OEFingerPrint` into a binary `OEFP::OEFP` and records the
+  OpenEye type string and parameters in the fingerprint's `FingerprintSpec`.
+  oefp's `test_openeye_interop.cpp` pins OEFP Tanimoto on converted
+  fingerprints to `OEGraphSim::OETanimoto` within 1e-7.
+- oefp links `OpenEye::OEGraphSim` PUBLIC, so oecluster already links it
+  transitively.
+- OpenEye's own defaults, read from `OEFPTypeParams` with toolkit 2026.1:
+
+  | Type     | Bits | Range        | Atom mask | Bond mask |
+  |----------|------|--------------|-----------|-----------|
+  | circular | 4096 | radius 0-5   | 4239      | 1         |
+  | tree     | 4096 | bonds 0-4    | 63        | 1         |
+  | path     | 4096 | bonds 0-5    | 191       | 3         |
+  | maccs    | 166  | fixed        | n/a       | n/a       |
+
+- Lingo is not a fixed-width bit vector: its size varies per molecule (112
+  and 128 bits for two small molecules), and Tanimoto on its bits disagrees
+  with `OETanimoto` (0.38 against 0.0 for the same pair).
+
+## Design
+
+### Generation and scoring
+
+- `normalize_family` accepts `circular`, `tree`, `path` and `maccs`,
+  case-insensitively, as four new canonical families. `lingo` raises
+  `ComparisonError` saying it is not a fixed-width bit vector and naming the
+  eight supported types.
+- For the four OpenEye families the constructor builds one
+  `OEGraphSim::OEFingerPrint` per molecule:
+  - `circular`, `tree`, `path`: `OEMakeCircularFP`, `OEMakeTreeFP`,
+    `OEMakePathFP` with the resolved width, minimum and maximum distance, and
+    atom and bond masks (see Options);
+  - `maccs`: `OEMakeMACCS166FP`.
+- Each fingerprint goes through `OEFP::FromOEFingerPrint` into the existing
+  `TypedBatchHolder<OEFP::OEFP, OEFP::OEFPBatch>`. `Compare`, `TryPDist`,
+  `TryCDist`, `Facts`, `Clone` and `RunsOpenEyeCode` (still `false`: scoring
+  compares precomputed bits) are unchanged, so every metric OEFP offers for
+  binary storage works with the OpenEye families.
+- `CMakeLists.txt` adds `OpenEye::OEGraphSim` to `oecluster`'s PUBLIC link
+  libraries, because `FingerprintComparison.cpp` now includes
+  `oegraphsim.h` itself. A missing target is a configure-time
+  `FATAL_ERROR`, following the existing `OEMedChem` check.
+- Assumption: every fingerprint generated with one set of options carries an
+  identical `FingerprintSpec`, so `OEFPBatch::FromFingerprints` accepts the
+  vector. Validate via the pdist/cdist tests for each family, including the
+  166-bit MACCS width.
+
+### Options
+
+`FingerprintOptions` (`include/oecluster/comparisons/FingerprintComparison.h`)
+gains fields read only for `circular`, `tree` and `path`:
+
+```cpp
+int oe_numbits = -1;       ///< -1: OpenEye's default width for the type.
+int oe_min_distance = -1;  ///< -1: OpenEye's default minimum for the type.
+int oe_max_distance = -1;  ///< -1: OpenEye's default maximum for the type.
+std::string atom_type;     ///< OEFPAtomType expression; empty: type default.
+std::string bond_type;     ///< OEFPBondType expression; empty: type default.
+```
+
+- Defaults are read at runtime from
+  `OEFPTypeParams(OEGetFPType(OEFPType::...))`, not hard-coded, so they track
+  the installed toolkit.
+- `atom_type` and `bond_type` are parsed by `OEGetFPAtomType` and
+  `OEGetFPBondType`. These accept OpenEye's short names (`AtmNum|Arom|Chiral`,
+  `Order|Chiral`) and presets (`DefaultCircularAtom`), the same names OpenEye
+  prints in a fingerprint's type string. The long names the pre-3.3.0 CLI
+  accepted (`AtomicNumber`) are not recognised and are not added.
+- `maccs` reads none of the OpenEye fields.
+- A public free function in the same header,
+  `FingerprintOptions resolve_openeye_fingerprint_options(const FingerprintOptions&)`,
+  returns a copy with `oe_numbits`, `oe_min_distance`, `oe_max_distance`
+  filled from OpenEye's defaults where they are -1, and `atom_type` and
+  `bond_type` replaced by OpenEye's canonical expression for the resolved
+  mask (`OEGetFPAtomType(mask)`). It performs every validation listed under
+  Errors for these fields. The constructor and `oepdist` both call it, so
+  generation and the sidecar cannot disagree. For a non-OpenEye family it
+  returns its argument unchanged.
+
+Python (`pdist`, `cdist`, `FingerprintComparison` in
+`python/oecluster/__init__.py`, built by `_build_fingerprint` in
+`python/oecluster/_comparisons.py`):
+
+- Users write `numbits`, `min_distance` and `max_distance` for every family,
+  and the new `atom_type` and `bond_type`.
+- `_build_fingerprint` already knows which options the caller named. When the
+  family (through `_FAMILY_ALIASES`) is `circular`, `tree` or `path`, a named
+  `numbits`, `min_distance` or `max_distance` is written to the matching
+  `oe_*` field, and the shared field keeps its default. `atom_type` and
+  `bond_type` are added to `_FINGERPRINT_KEYS` and set directly.
+- An unrecognised `fp_type` spelling is not routed; the C++ constructor then
+  refuses it as it does today.
+- Python matrix metadata records only `comparison_type` and `similarity` for
+  fingerprints today, and this work does not add fingerprint options to it.
+
+`oepdist fp` (`tools/oepdist.cpp`):
+
+- `--numbits`, `--min-distance` and `--max-distance` are routed to the `oe_*`
+  fields for the three parameterised OpenEye families when
+  `option_was_given` reports them. New `--atom-type` and `--bond-type`.
+- `--fp-type` help lists all eight names. The help for `--numbits`,
+  `--min-distance`, `--max-distance`, `--atom-type` and `--bond-type` says that
+  OpenEye types take OpenEye's default when the option is not given.
+- The sidecar `params` JSON gains `atom_type` and `bond_type`. For `circular`,
+  `tree` and `path`, `numbits`, `min_distance`, `max_distance`, `atom_type`
+  and `bond_type` hold the values from `resolve_openeye_fingerprint_options`,
+  that is, the values the fingerprints were built with. For every other
+  family the existing fields are written exactly as today, and `atom_type`
+  and `bond_type` are written as empty strings. Existing Morgan, atom pair and
+  torsion sidecars keep every current field and value.
+
+### Errors
+
+Raised by the C++ constructor (or `resolve_openeye_fingerprint_options`) as
+`ComparisonError`, before any Python or CLI rule runs:
+
+- `lingo`, as described above.
+- An OpenEye family with `storage` other than `binary`: OpenEye fingerprints
+  are binary bit vectors; use `storage='binary'`.
+- An `atom_type` or `bond_type` that OpenEye parses to 0. The message names
+  the string and gives a valid example. OpenEye also prints its own warning to
+  stderr; it is left in place, because suppressing it means changing
+  OpenEye's process-wide error handler while other threads may run.
+- `oe_numbits` of 0, or a negative value other than -1 in any `oe_*` field.
+- A resolved `oe_min_distance` greater than the resolved `oe_max_distance`.
+- An OEGraphSim generator returning false, naming the molecule index.
+
+Advisory rules, applied after construction by
+`reject_inapplicable_fingerprint_kwargs` (Python, `TypeError`) and
+`reject_inapplicable_fp_options` (CLI, error exit), extended from today's
+tables:
+
+- `radius` and `torsion_atom_count` are refused with the four OpenEye
+  families.
+- `atom_type` and `bond_type` belong to `circular`, `tree` and `path`.
+- `min_distance` and `max_distance` belong to `atom_pair`, `circular`, `tree`
+  and `path`. The message code already handles an option owned by more than
+  one family.
+- `maccs` refuses `numbits`, `min_distance`, `max_distance`, `atom_type` and
+  `bond_type`: it is a fixed 166-key fingerprint.
+- `use_chirality` is refused with the four OpenEye families. Their chirality
+  comes from `Chiral` in `atom_type`/`bond_type`, which OpenEye's default atom
+  types already include. This replaces the rule that `use_chirality` is never
+  refused.
+- `_FAMILY_ALIASES` and `_FAMILY_REPLACEMENT` (Python) and
+  `canonical_fingerprint_family` and the replacement text (CLI) gain the four
+  families. The replacement for the parameterised OpenEye families is
+  `min_distance/max_distance` (Python) or `--min-distance/--max-distance`
+  (CLI); `maccs` has no replacement and its message says it takes no
+  parameters.
+
+### Testing
+
+Tests are written before the code they cover.
+
+C++ (`tests/cpp/test_fingerprint_comparison.cpp`), for each OpenEye family:
+
+- With nothing set, the converted bits equal those of
+  `OEMakeFP(fp, mol, OEFPType::...)` for OpenEye's default type.
+- Explicit width, range and masks give bits equal to
+  `OEMake{Circular,Tree,Path}FP` called with the same arguments.
+- `Compare` equals `1 - OETanimoto` within 1e-7 (similarity mode: equals
+  `OETanimoto`).
+- pdist and cdist equal `Compare` for every pair.
+- Each constructor refusal under Errors is raised.
+- `resolve_openeye_fingerprint_options` fills OpenEye's defaults and returns
+  the canonical mask expressions.
+- `LegacyOpenEyeTypesStillNameTheReplacements` is narrowed to `lingo`.
+
+Python (`tests/python/test_pdist.py`, `tests/python/test_comparison_registry.py`):
+
+- `pdist(mols, "fingerprint", fp_type=...)` matches `oegraphsim.OETanimoto`
+  for each family.
+- A named `numbits` with `circular` changes the width the fingerprints are
+  built with.
+- Every new advisory rule, including the `use_chirality` refusal.
+
+CLI (`tests/python/test_cli.py`):
+
+- `oepdist fp --fp-type circular` runs end to end; `--atom-type` changes the
+  result.
+- The refusals, the `--fp-type` help text, and the sidecar values for an
+  OpenEye family and for an unchanged Morgan run.
+
+### Documentation
+
+- README feature list and fingerprint examples.
+- A new `## [Unreleased]` section at the top of `CHANGELOG.md` (below the
+  file's opening note) with an `### Added` entry for the four types and a
+  `### Changed` entry for the `use_chirality` refusal.
+- Docstrings of `FingerprintComparison.__new__`, `pdist` and `cdist`, and the
+  Doxygen comments on `FingerprintOptions` (SWIG builds its doc strings from
+  them with `-doxygen`).
+- No version bump.
+
+## Decisions
+
+- **Generate with OEGraphSim, score with OEFP.** Chosen because oefp 0.3.0
+  already converts OEGraphSim fingerprints and the binary scoring path, its
+  metrics and its multithreaded kernels then apply unchanged. Rejected: a
+  separate OEGraphSim-scored comparison class (five metrics, one pair at a
+  time, a second registry/CLI/Python wiring), and adding OpenEye generators
+  to oefp (needs an oefp release and a bump of the exact pin).
+- **Lingo stays unsupported.** It is not a fixed-width bit vector and only
+  `OETanimoto` scores it correctly, so it would need its own scoring path.
+  The user chose the four bit-vector types only.
+- **OpenEye's defaults when unset.** Chosen by the user so results match
+  OEGraphSim and other OpenEye tools. Rejected: oecluster's shared 2048-bit,
+  1-30 defaults, which match no OpenEye type.
+- **Separate `oe_*` fields in C++, shared option names for users.** The
+  existing `numbits`/`min_distance`/`max_distance` defaults belong to Morgan
+  and atom pair, and C++ cannot tell a set value from a default; changing
+  them would change existing results and sidecars. Python and the CLI know
+  which options were named and route them, so users keep one set of names.
+- **OpenEye's own atom/bond type parser.** Chosen so the accepted names match
+  what OpenEye prints. Rejected: restoring the pre-3.3.0 hand-written table of
+  long names.
+- **`use_chirality` refused with OpenEye families.** It would be silently
+  ignored there, which the explicitness rules exist to prevent.
+- **Sidecar records resolved OpenEye values; Python metadata unchanged.** The
+  sidecar already records fingerprint options and would otherwise show
+  2048/1/30 for a 4096-bit circular run. Python metadata has never recorded
+  fingerprint options, and nothing in this request needs it to.

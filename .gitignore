@@ -287,10 +287,6 @@ dmypy.json
 cython_debug/
 
 # Custom
-docs/plans/
-docs/specs/
-docs/superpowers/
-docs/hyperpowers/
 CMakeUserPresets.json
 .claude
 build-debug/
@@ -309,3 +305,4 @@ python/oecluster/oecluster.py
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 .idea/
 issues/
+.gitignore.tmp__
