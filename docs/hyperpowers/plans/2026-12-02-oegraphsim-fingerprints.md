@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- oefp stays at exactly 0.3.0; nothing in `../oefp` changes. `OEFP::FromOEFingerPrint` comes from `<oefp/openeye.h>` at that version.
+- oefp stays at exactly 0.3.0; nothing in `../oefp` changes. `OEFP::FromOEFingerPrint` comes from `<oefp/openeye.h>` at that version. The configured build compiles the sibling checkout `../oefp`, which is at `v0.3.0-8-gdf00397`; its eight commits past the tag change only documentation, `pyproject.toml`, `CMakeLists.txt` and `swig/CMakeLists.txt` (SWIG and RPATH build fixes), so its C++ sources and headers are v0.3.0's. Task 1 Step 0 verifies that before building.
 - Defaults are read at runtime from `OEGraphSim::OEFPTypeParams(OEGraphSim::OEGetFPType(...))`, never hard-coded in library code. Tests may pin the toolkit 2026.1 values the spec lists: circular 4096 bits, radius 0-5, atom `AtmNum|Arom|Chiral|FCharge|HCount|EqHalo`, bond `Order`; tree 4096, 0-4, `AtmNum|Arom|Chiral|FCharge|HvyDeg|Hyb`, `Order`; path 4096, 0-5, `AtmNum|Arom|Chiral|FCharge|HvyDeg|Hyb|EqHalo`, `Order|Chiral`; maccs 166 bits.
 - `lingo` stays unsupported.
 - No version bump. The CHANGELOG gets a new `## [Unreleased]` section.
@@ -76,6 +76,14 @@ Facts established by probes on 2026-12-02 (toolkit 2026.1, Python bindings), whi
   - `OEFP::OEFP OECluster::detail::make_openeye_fingerprint(const OEChem::OEMolBase& mol, const std::string& family, const FingerprintOptions& resolved);` throws `ComparisonError` containing `empty molecule` when the generator returns false, and `<option>=<used> instead of the requested <requested>` when OEGraphSim replaced a value.
 
 **Mirror:** `src/comparisons/IndexRange.h:1-16` for the private header; `CMakeLists.txt:201-208` for the configure-time check.
+
+- [ ] **Step 0: Confirm the oefp sources are v0.3.0's**
+
+Run: `git -C /Users/johnss51/Development/cpp/oefp diff --stat v0.3.0..HEAD -- src include`
+Expected: no output. If it prints anything, stop and report: the configured build would not be compiling oefp 0.3.0's C++ code.
+
+Run: `grep -n "OEFP_SOURCE_DIR\|oefp_SOURCE_DIR" build/CMakeCache.txt`
+Expected: the build uses `/Users/johnss51/Development/cpp/oefp` (or, if no such entry exists, the FetchContent copy pinned to v0.3.0). Report which.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -917,11 +925,39 @@ TEST_F(FingerprintComparisonTest, OpenEyeConstructorRefusesAValueOEGraphSimWould
 }
 
 TEST_F(FingerprintComparisonTest, OpenEyeConstructorRunsTheResolverChecks) {
-    FingerprintOptions opts = openeye_options("circular");
-    opts.atom_type = "AtomicNumber";
-    const std::string message =
-        comparison_error_message([&] { FingerprintComparison comparison(mols_, opts); });
-    EXPECT_NE(message.find("atom_type 'AtomicNumber'"), std::string::npos) << message;
+    // Every resolver refusal must reach the constructor's caller, for each
+    // parameterised type, not only a direct resolver call.
+    struct Case {
+        const char* label;
+        void (*edit)(FingerprintOptions&);
+        const char* needle;
+    };
+    const Case cases[] = {
+        {"zero numbits", [](FingerprintOptions& o) { o.oe_numbits = 0; }, "got 0"},
+        {"negative numbits", [](FingerprintOptions& o) { o.oe_numbits = -3; }, "got -3"},
+        {"negative min", [](FingerprintOptions& o) { o.oe_min_distance = -2; }, "got -2"},
+        {"negative max", [](FingerprintOptions& o) { o.oe_max_distance = -5; }, "got -5"},
+        {"min above max",
+         [](FingerprintOptions& o) {
+             o.oe_min_distance = 4;
+             o.oe_max_distance = 2;
+         },
+         "min_distance (4) is greater than max_distance (2)"},
+        {"unparseable atom type", [](FingerprintOptions& o) { o.atom_type = "AtomicNumber"; },
+         "atom_type 'AtomicNumber'"},
+        {"unparseable bond type", [](FingerprintOptions& o) { o.bond_type = "Bogus"; },
+         "bond_type 'Bogus'"},
+    };
+    for (const OpenEyeType& type : PARAMETERIZED_OPENEYE_TYPES) {
+        for (const Case& c : cases) {
+            FingerprintOptions opts = openeye_options(type.family);
+            c.edit(opts);
+            const std::string message =
+                comparison_error_message([&] { FingerprintComparison comparison(mols_, opts); });
+            EXPECT_NE(message.find(c.needle), std::string::npos)
+                << type.family << " " << c.label << ": " << message;
+        }
+    }
 }
 ```
 
@@ -1066,7 +1102,7 @@ git commit -m "feat: accept circular, tree, path and maccs in FingerprintCompari
 
 **Files:**
 - Modify: `python/oecluster/_comparisons.py:313-356` (tables), `:565-575` (near `canonical_fingerprint_family`), `:597-659` (`reject_inapplicable_fingerprint_kwargs`), `:662-678` (`_build_fingerprint` loop)
-- Modify: `python/oecluster/__init__.py:8467-8549` (`FingerprintComparison.__new__`)
+- Modify: `python/oecluster/__init__.py:8467-8549` (`FingerprintComparison.__new__`), `:2523` (`pdist` kwargs docstring), `:2719` (`cdist` kwargs docstring)
 - Test: `tests/python/test_pdist.py`, `tests/python/test_comparison_registry.py`, `tests/python/test_fingerprint_storage.py`
 
 **Interfaces:**
@@ -1612,7 +1648,22 @@ Replace the docstring lines for `fp_type`, `storage`, `numbits`, `min_distance`,
 
 Add `'atom_type': atom_type,` and `'bond_type': bond_type,` to the dict passed to `_comparisons._build_fingerprint`, after `'use_chirality': use_chirality,`. Extend the `:raises RuntimeError:` text's list of reasons with: `an OpenEye type with a non-binary storage, an atom or bond type OpenEye cannot parse, a value OEGraphSim would replace, or an empty molecule;` placed before `and a bit-set metric on a counted storage.`
 
-The `pdist` and `cdist` docstrings list no fingerprint families (checked 2026-12-02), so they do not change.
+The `pdist` and `cdist` docstrings list no fingerprint options, only a generic `:param kwargs:` line. Point both at the new types. In `pdist` (line 2523), append to the `:param kwargs:` text, after `reading its own orientation instead.`:
+
+```
+        For ``"fingerprint"``, ``fp_type`` also accepts the OpenEye
+        types "circular", "tree", "path" and "maccs"; see
+        :class:`FingerprintComparison` for every fingerprint option.
+```
+
+In `cdist` (line 2719), replace `    :param kwargs: Comparison-specific options.` with:
+
+```
+    :param kwargs: Comparison-specific options. For ``"fingerprint"``,
+        ``fp_type`` also accepts the OpenEye types "circular", "tree",
+        "path" and "maccs"; see :class:`FingerprintComparison` for every
+        fingerprint option.
+```
 
 - [ ] **Step 9: Run the tests to verify they pass**
 
@@ -1637,7 +1688,7 @@ git commit -m "feat: route OpenEye fingerprint options and extend the Python exp
 
 ### Task 4: oepdist options, routing, rules and sidecar
 
-**Risk tier:** standard — CLI option surface, advisory rules and the sidecar writer.
+**Risk tier:** high — changes what the JSON sidecar writer records, a durable record that downstream tools read back as provenance; also the CLI option surface and advisory rules.
 
 **Depends on:** Task 2
 
@@ -2331,6 +2382,15 @@ The OpenEye types are generated by OEGraphSim and scored by OEFP, accept
 always 166 bits). `use_chirality` is refused with them; set `Chiral` in
 `atom_type` or `bond_type` instead.
 
+```python
+# OpenEye circular fingerprints at OpenEye's defaults, scored with Tanimoto.
+dm = oecluster.pdist(mols, "fingerprint", fp_type="circular")
+
+# A narrower path fingerprint with a coarser atom typing.
+dm = oecluster.pdist(mols, "fingerprint", fp_type="path", numbits=2048,
+                     max_distance=4, atom_type="AtmNum|Arom")
+```
+
 ```
 
 - [ ] **Step 5: Check the edits**
@@ -2353,7 +2413,7 @@ git commit -m "docs: document the OpenEye fingerprint types"
 
 ### Task 6: Full verification
 
-**Risk tier:** low — runs the test suites and checks; changes no code unless a check fails, in which case the fix goes back to the task that owns the file.
+**Risk tier:** standard — the final cross-surface verification record (C++, CLI, Python, lint, types); changes no code unless a check fails, in which case the fix goes back to the task that owns the file.
 
 **Depends on:** Task 5
 
