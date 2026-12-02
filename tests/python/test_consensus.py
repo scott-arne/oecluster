@@ -391,10 +391,21 @@ def test_validation_refuses_bad_arguments(kwargs, error, match):
         oecluster.consensus(**arguments)
 
 
+class _ColumnLabels(oecluster.ClusteringResult):
+    """A result whose labels read back column-shaped.
+
+    The constructor refuses nested labels, so this is the only way left to
+    hand consensus a 2-D label array and reach its own check.
+    """
+
+    @property
+    def labels(self):
+        return super().labels.reshape(-1, 1)
+
+
 def test_a_member_of_the_wrong_length_or_shape_is_refused():
     with pytest.raises(ValueError, match="one-dimensional"):
-        oecluster.consensus(
-            [oecluster.ClusteringResult([[0]] * 4, ((0,),))], num_items=4)
+        oecluster.consensus([_ColumnLabels([0] * 4, ((0,),))], num_items=4)
     with pytest.raises(ValueError, match="labels"):
         oecluster.consensus([(np.array([0, 1]), np.array([0, 0, 1]))],
                             num_items=4)
@@ -408,7 +419,7 @@ def test_a_method_result_of_the_wrong_size_or_shape_is_refused():
 
     def column_shaped(items, **options):
         size = items.num_samples
-        return oecluster.ClusteringResult([[0]] * size, (tuple(range(size)),))
+        return _ColumnLabels([0] * size, (tuple(range(size)),))
 
     with pytest.raises(ValueError, match="consensus items"):
         oecluster.consensus(ensemble, num_items=4, method=too_short)

@@ -561,11 +561,22 @@ def test_a_reference_relabelled_during_resampling_is_refused():
                                     reference=reference)
 
 
+class _ColumnLabels(oecluster.ClusteringResult):
+    """A result whose labels read back column-shaped.
+
+    The constructor refuses nested labels, so this is the only way left to
+    hand cluster_stability a 2-D label array and reach its own check.
+    """
+
+    @property
+    def labels(self):
+        return super().labels.reshape(-1, 1)
+
+
 def test_column_shaped_resample_labels_are_refused():
     def columns(items, **options):
         size = items.num_samples
-        return oecluster.ClusteringResult([[p % 2] for p in range(size)],
-                                          ((0,), (1,)))
+        return _ColumnLabels([p % 2 for p in range(size)], ((0,), (1,)))
 
     with pytest.raises(ValueError, match="one-dimensional"):
         oecluster.cluster_stability(columns, _blobs20(), resamples=1,
@@ -574,8 +585,7 @@ def test_column_shaped_resample_labels_are_refused():
 
 def test_column_shaped_reference_labels_are_refused():
     calls = []
-    reference = oecluster.ClusteringResult([[p % 2] for p in range(20)],
-                                           ((0,), (1,)))
+    reference = _ColumnLabels([p % 2 for p in range(20)], ((0,), (1,)))
     with pytest.raises(ValueError, match="one-dimensional"):
         oecluster.cluster_stability(_fixed(_thirds, calls), _blobs20(),
                                     resamples=1, reference=reference)
