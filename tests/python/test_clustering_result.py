@@ -442,3 +442,54 @@ def test_a_numpy_type_is_named_with_its_module():
     with pytest.raises(TypeError, match=r"^labels must contain integers; "
                                         r"element 0 is numpy\.float64$"):
         oecluster.ClusteringResult([np.float64(1.0)], [[0]])
+
+
+class _Shouty(str):
+    """A str whose ``__str__`` answers something else."""
+
+    def __str__(self):
+        return "something else"
+
+
+@pytest.mark.parametrize("value", [None, 1, b"cpm"], ids=_type_id)
+def test_objective_must_be_a_str(value):
+    with pytest.raises(TypeError, match=r"^objective must be a str, not "):
+        oecluster.LeidenResult([0], [[0]], objective=value)
+
+
+@pytest.mark.parametrize("field", ["scaffolds", "cluster_scaffolds"])
+@pytest.mark.parametrize("value", [None, 1, b"c1ccccc1"], ids=_type_id)
+def test_a_scaffold_must_be_a_str(field, value):
+    with pytest.raises(TypeError, match=rf"^{field} must contain str; "
+                                        rf"element 1 is "):
+        oecluster.MurckoResult([0], [[0]], **{field: ["c1ccccc1", value]})
+
+
+@pytest.mark.parametrize("field, value", [
+    ("scaffolds", "ab"),
+    ("cluster_scaffolds", "ab"),
+    ("scaffolds", {"c1ccccc1": 0}),
+], ids=["scaffolds str", "cluster_scaffolds str", "scaffolds mapping"])
+def test_a_scaffold_container_that_would_misread_is_refused(field, value):
+    with pytest.raises(TypeError, match=rf"^{field} must be a sequence, "
+                                        rf"not "):
+        oecluster.MurckoResult([0], [[0]], **{field: value})
+
+
+def test_a_str_subclass_is_stored_as_an_exact_str():
+    murcko = oecluster.MurckoResult(
+        [0], [[0]], scaffolds=[_Shouty("c1ccccc1")],
+        cluster_scaffolds=[_Shouty("c1ccccc1")])
+    leiden = oecluster.LeidenResult([0], [[0]], objective=_Shouty("cpm"))
+    for stored, expected in [(murcko.scaffolds[0], "c1ccccc1"),
+                             (murcko.cluster_scaffolds[0], "c1ccccc1"),
+                             (leiden.objective, "cpm")]:
+        assert type(stored) is str
+        assert stored == expected
+
+
+def test_numpy_str_is_accepted():
+    result = oecluster.MurckoResult([0], [[0]],
+                                    scaffolds=[np.str_("c1ccccc1")])
+    assert result.scaffolds == ("c1ccccc1",)
+    assert type(result.scaffolds[0]) is str
