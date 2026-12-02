@@ -17,7 +17,7 @@
 - `lingo` stays unsupported.
 - No version bump. The CHANGELOG gets a new `## [Unreleased]` section.
 - C++ naming: classes and methods `PascalCase`, free functions `lower_snake_case`, constants `CAPITAL_SNAKE_CASE`, variables `lower_snake_case`. Comments are Doxygen/reStructuredText-compatible and explain why, not what. Internal helpers live in `namespace OECluster::detail`.
-- Python: rST docstrings; `ruff check python/` clean; the `mypy python/oecluster` error count must not rise above the baseline recorded in Task 3 Step 1.
+- Python: rST docstrings; `ruff check python/` clean; `mypy --follow-imports=skip python/oecluster` prints `Success: no issues found` (it does on master as of 2026-12-02; plain `mypy python/oecluster` follows imports and reports about 1,079 pre-existing errors, so it is not the check).
 - Work in the main checkout `/Users/johnss51/Development/cpp/oecluster` on branch `feat/oegraphsim-fingerprints`, with the existing build directory `build` (Release, toolkit 2026.1, static OpenEye, Python from the micromamba `main` env). If `build` must be reconfigured: `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DOPENEYE_USE_SHARED=OFF -DOPENEYE_ROOT=/Users/johnss51/Support/openeye/lib/openeye/toolkits/2026.1.0/macOS-14-clang++16-universal -DPython3_EXECUTABLE=/Users/johnss51/Applications/micromamba/envs/main/bin/python`.
 - Python tests run with `GITHUB_ACTIONS=true /Users/johnss51/Applications/micromamba/envs/main/bin/python -m pytest ...`; the package imports from `python/oecluster`, and `cmake --build build --target oecluster_python -j 8` refreshes its compiled module. Never install packages into the `main` env.
 - Commits: never add a `Co-Authored-By` line or any AI-attribution text. Before each commit run `git diff --cached | python3 ~/.claude/scripts/realval-scan.py` and expect `hits: 0`. Do not push.
@@ -1115,10 +1115,10 @@ git commit -m "feat: accept circular, tree, path and maccs in FingerprintCompari
 
 **Mirror:** `tests/python/test_comparison_registry.py:157-182` for rule-test shape.
 
-- [ ] **Step 1: Record the mypy baseline**
+- [ ] **Step 1: Confirm the mypy check passes before any change**
 
-Run: `mypy python/oecluster 2>&1 | tail -1`
-Record the error count in your report; Task 6 compares against it.
+Run: `mypy --follow-imports=skip python/oecluster`
+Expected: `Success: no issues found`, exit 0. If not, stop and report the output: the check this plan relies on is already failing.
 
 - [ ] **Step 2: Write the failing tests**
 
@@ -1673,8 +1673,8 @@ Expected: all PASS.
 Run: `ruff check python/`
 Expected: no findings.
 
-Run: `mypy python/oecluster 2>&1 | tail -1`
-Expected: error count no higher than the Step 1 baseline.
+Run: `mypy --follow-imports=skip python/oecluster`
+Expected: `Success: no issues found`, exit 0.
 
 - [ ] **Step 10: Commit**
 
@@ -2449,8 +2449,8 @@ Expected: all PASS (skips allowed only where they skipped before this branch).
 Run: `ruff check python/`
 Expected: no findings.
 
-Run: `mypy python/oecluster 2>&1 | tail -1`
-Expected: error count no higher than the baseline recorded in Task 3 Step 1.
+Run: `mypy --follow-imports=skip python/oecluster`
+Expected: `Success: no issues found`, exit 0.
 
 - [ ] **Step 6: Spec coverage spot checks**
 
