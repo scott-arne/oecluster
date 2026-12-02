@@ -422,11 +422,11 @@ KMedoidsResult k_medoids_cluster(PairwiseComparison& comparison,
     if (unavoidable > budget) {
         // The lever is priced for the n_clusters actually asked for rather
         // than described by a rule of thumb, because no rule of thumb is true
-        // across the range: Build's floor is 2 * n_clusters passes over every
-        // pair against farthest-first's n_clusters + 1, a saving of nothing
-        // at one medoid, a quarter at two, and under half however large
-        // n_clusters grows -- the verification pass underneath is what
-        // neither can shed. Naming the other floor also answers the question
+        // across the range: Build's floor is 2 * n_clusters + 1 passes over
+        // every pair against farthest-first's n_clusters + 2, a saving of
+        // nothing at one medoid, a fifth at two, and under half however large
+        // n_clusters grows -- the predicted sweep and verification pass
+        // underneath are what neither can shed. Naming the other floor also answers the question
         // the caller actually has, which is whether switching would clear
         // this limit. Suppressed when it would not help at all: at
         // n_clusters == 1 the two floors are equal, and the advised switch
@@ -455,7 +455,14 @@ KMedoidsResult k_medoids_cluster(PairwiseComparison& comparison,
     detail::StreamingDistanceRunner distances(comparison, KMEDOIDS_NAME,
                                               options.num_threads,
                                               options.chunk_size);
-    return cluster_with(distances, options, budget - unavoidable);
+    // Only the setup is kept back. The floor's predicted sweep and
+    // verification pass stay in the allowance because the loop charges each
+    // pass as it starts it; keeping them back as well would charge them twice
+    // and leave a run at the floor unable to converge. budget >= unavoidable
+    // >= setup, so this cannot wrap.
+    const size_t setup =
+        detail::setup_comparisons(n, options.n_clusters, options.init);
+    return cluster_with(distances, options, budget - setup);
 }
 
 }  // namespace OECluster

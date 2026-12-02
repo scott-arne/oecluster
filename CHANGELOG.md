@@ -2,6 +2,27 @@
 
 This file starts at 5.0.0; earlier releases are not recorded here.
 
+## [Unreleased]
+
+### Fixed
+
+- **A streamed `k_medoids` run with `max_comparisons` exactly at its floor
+  can now converge.** The floor priced one verification pass, the swap loop
+  then charged that same pass again from what was left, and the scan for a
+  swap that has to come before verification was priced nowhere. A budget at
+  the floor therefore stopped before its first scan and returned
+  `converged=False`, even from medoids that were already optimal. The floor
+  is now what a run that converges at once spends -- the initializer, the
+  `N * n_clusters` medoid column fill, one scan of `N * (N - 1)` comparisons
+  and the `n_clusters`-pass verification -- and the swap loop spends the
+  reserved scan and verification instead of paying for them twice. Each
+  floor rises by one pass, to `2 * n_clusters + 1` passes for `init="build"`,
+  `n_clusters + 2` for `init="farthest_first"` and `n_clusters + 1` for
+  `init="explicit"`, so a budget just above an old floor can now be refused;
+  above the floor, a given budget leaves the swap loop `n_clusters` passes
+  more than before. The C++ `k_medoids_cluster` comparison overload changes
+  the same way.
+
 ## [5.29.0] - 2026-10-28
 
 ### Changed

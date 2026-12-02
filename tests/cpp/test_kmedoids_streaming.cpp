@@ -52,21 +52,53 @@ TEST(KMedoidsBudgetTest, AVerificationPassCostsOneSweepPerMedoid) {
               std::numeric_limits<size_t>::max());
 }
 
-TEST(KMedoidsBudgetTest, UnavoidableWorkCountsInitAndVerificationAndTheCache) {
+// The floor is the least work a run that converges at once can do: the
+// initializer, the cache fill, the predicted-delta scan that finds no
+// improving swap, and the verification pass that confirms it. Pricing only
+// the verification pass behind the initializer left no room for the scan that
+// has to come first, so a budget exactly at the floor could never converge.
+TEST(KMedoidsBudgetTest, UnavoidableWorkCountsInitTheCacheAndTheCheapestLoop) {
     const size_t n = 100;
     const size_t k = 5;
     const size_t sweep = detail::sweep_comparisons(n);
     // Build: k init sweeps -- the global-medoid pass that picks the first
-    // seed, then k - 1 gain passes -- plus k verification sweeps and one
-    // cache fill.
+    // seed, then k - 1 gain passes -- plus one predicted sweep, k verification
+    // sweeps and one cache fill.
     EXPECT_EQ(detail::unavoidable_comparisons(n, k, KMedoidsInit::Build),
-              k * sweep + k * sweep + n * k);
+              k * sweep + sweep + k * sweep + n * k);
     // FarthestFirst: about one init sweep.
     EXPECT_EQ(detail::unavoidable_comparisons(n, k, KMedoidsInit::FarthestFirst),
-              sweep + k * sweep + n * k);
-    // Explicit: no init sweep at all, so the verification is the whole of it.
+              sweep + sweep + k * sweep + n * k);
+    // Explicit: no init sweep at all, so the loop's two passes are the whole
+    // of it beside the cache.
     EXPECT_EQ(detail::unavoidable_comparisons(n, k, KMedoidsInit::Explicit),
+              sweep + k * sweep + n * k);
+}
+
+// What the entry point spends before the swap loop starts, and so what it
+// keeps back from the loop's allowance. The rest of the floor is the two
+// passes the loop must be able to afford, handed to the loop to spend rather
+// than charged to it a second time.
+TEST(KMedoidsBudgetTest, SetupWorkIsTheFloorLessTheLoopsCheapestRun) {
+    const size_t n = 100;
+    const size_t k = 5;
+    const size_t sweep = detail::sweep_comparisons(n);
+    EXPECT_EQ(detail::setup_comparisons(n, k, KMedoidsInit::Build),
               k * sweep + n * k);
+    EXPECT_EQ(detail::setup_comparisons(n, k, KMedoidsInit::FarthestFirst),
+              sweep + n * k);
+    EXPECT_EQ(detail::setup_comparisons(n, k, KMedoidsInit::Explicit), n * k);
+    for (const KMedoidsInit init : {KMedoidsInit::Build, KMedoidsInit::FarthestFirst,
+                                    KMedoidsInit::Explicit}) {
+        EXPECT_EQ(detail::unavoidable_comparisons(n, k, init) -
+                      detail::setup_comparisons(n, k, init),
+                  sweep + detail::verification_comparisons(n, k));
+    }
+    // Saturates as the floor does, so a wrapped setup cost can never leave
+    // the loop an allowance the budget did not contain.
+    const size_t widest = size_t{1} << 32;
+    EXPECT_EQ(detail::setup_comparisons(widest + 1, 1, KMedoidsInit::FarthestFirst),
+              std::numeric_limits<size_t>::max());
 }
 
 // The products below are the whole reason both budget functions saturate: a
@@ -87,38 +119,44 @@ TEST(KMedoidsBudgetTest, UnavoidableWorkSaturatesOnEitherProduct) {
     constexpr size_t LIMIT = std::numeric_limits<size_t>::max();
     const size_t widest = size_t{1} << 32;
 
-    // Sweeps product: one init sweep plus one verification sweep is twice a
-    // sweep that already fills most of the range. Unguarded it would wrap to
-    // roughly 2^64 - 2^33, which is still far past any budget and so would
-    // still be refused -- but on a figure the refusal message would quote
-    // wrongly. The Explicit case below is the one that wraps into free work.
-    EXPECT_EQ(detail::unavoidable_comparisons(widest, 1, KMedoidsInit::FarthestFirst),
-              LIMIT);
-
-    // Cache-fill product: Explicit takes no init sweep, so one verification
-    // sweep is the whole sweeps total, and the n * k cache fill is what tips
-    // it over. Unguarded the sum lands exactly on 2^64 and wraps to zero --
-    // free work.
+    // Sweeps product: Explicit's one predicted sweep plus one verification
+    // sweep is twice a sweep that already fills most of the range. Unguarded
+    // it would wrap to roughly 2^64 - 2^33, which is still far past any
+    // budget and so would still be refused -- but on a figure the refusal
+    // message would quote wrongly.
     EXPECT_EQ(detail::unavoidable_comparisons(widest, 1, KMedoidsInit::Explicit),
               LIMIT);
 
+    // Cache-fill product: two items make a sweep of 2, so 2^62 medoids buy
+    // 2^62 + 1 sweeps that still fit, and the n * k cache fill is what tips
+    // the sum over. Unguarded it lands on 2^64 + 2 and wraps to 2 -- free
+    // work. One medoid fewer and the sum is 2^64 - 2, which fits, so the
+    // guard fires where the arithmetic breaks and not a step early.
+    const size_t quarter = size_t{1} << 62;
+    EXPECT_EQ(detail::unavoidable_comparisons(2, quarter, KMedoidsInit::Explicit),
+              LIMIT);
+    EXPECT_EQ(detail::unavoidable_comparisons(2, quarter - 1, KMedoidsInit::Explicit),
+              LIMIT - 1);
+
     // The sweep count is a sum before it is a product, so it is guarded in
-    // its own right: Build's k init sweeps plus k verification sweeps are 2k,
-    // which wraps from k = 2^63 up. At exactly that boundary the wrapped sum
-    // is zero, and with a single item no later guard would notice -- the
-    // answer would be a plain 2^63 rather than a refusal.
+    // its own right: Build's k init sweeps, one predicted sweep and k
+    // verification sweeps are 2k + 1, which wraps from k = 2^63 up. At
+    // exactly that boundary the wrapped sum is one, and with a single item no
+    // later guard would notice -- the answer would be a plain 2^63 rather
+    // than a refusal.
     const size_t half = size_t{1} << 63;
     EXPECT_EQ(detail::unavoidable_comparisons(1, half, KMedoidsInit::Build),
               LIMIT);
-    // One medoid below the boundary 2k still fits, so the guard fires where
-    // the arithmetic breaks and not a step early.
+    // One medoid below the boundary 2k + 1 is exactly the limit and still
+    // fits, so this guard too fires where the arithmetic breaks.
     EXPECT_EQ(detail::unavoidable_comparisons(1, half - 1, KMedoidsInit::Build),
               half - 1);
 
     // A control on the same scale: still saturating would make the cases
     // above prove nothing, so check the guard is not simply always firing.
-    // Zero medoids buys no verification, leaving the lone init sweep.
-    EXPECT_EQ(detail::unavoidable_comparisons(widest, 0, KMedoidsInit::FarthestFirst),
+    // Zero medoids buys no verification and Explicit no init sweep, leaving
+    // the lone predicted sweep.
+    EXPECT_EQ(detail::unavoidable_comparisons(widest, 0, KMedoidsInit::Explicit),
               widest * (widest - 1));
 }
 
@@ -310,7 +348,7 @@ TEST(KMedoidsStreamingTest, RefusesWhenUnavoidableWorkExceedsTheBudget) {
     KMedoidsOptions options;
     options.n_clusters = 4;
     options.init = KMedoidsInit::Build;
-    // Unavoidable work is (k + k) sweeps + n * k; one below that refuses.
+    // Unavoidable work is (2k + 1) sweeps + n * k; one below that refuses.
     options.max_comparisons =
         detail::unavoidable_comparisons(50, 4, KMedoidsInit::Build) - 1;
     EXPECT_THROW(k_medoids_cluster(comparison, options), std::invalid_argument);
@@ -334,17 +372,17 @@ TEST(KMedoidsStreamingTest, RefusesWhenUnavoidableWorkExceedsTheBudget) {
 // squarely inside the range this feature exists for, since a 45000-item matrix
 // is 8 GB. The first expectation below is that refusal, inverted.
 TEST(KMedoidsStreamingTest, TheDefaultBudgetAdmitsTheSizesItIsCalibratedFor) {
-    // 8.1e10 comparisons: admitted now, refused under the old default.
+    // 8.3e10 comparisons: admitted now, refused under the old default.
     EXPECT_LE(detail::unavoidable_comparisons(45000, 20, KMedoidsInit::Build),
               detail::KMEDOIDS_DEFAULT_MAX_COMPARISONS);
-    // 4.0e11: still refused, so the repair did not simply remove the brake.
+    // 4.1e11: still refused, so the repair did not simply remove the brake.
     EXPECT_GT(detail::unavoidable_comparisons(100000, 20, KMedoidsInit::Build),
               detail::KMEDOIDS_DEFAULT_MAX_COMPARISONS);
 
     // Through the entry point rather than the arithmetic alone, and at the
     // one size where both halves of the bracket are observable in a single
-    // call: Build's 4.0e11 floor is refused while the advice reports
-    // farthest-first's 2.1e11 as fitting. Under the old default the same call
+    // call: Build's 4.1e11 floor is refused while the advice reports
+    // farthest-first's 2.2e11 as fitting. Under the old default the same call
     // ended "still over it", so this wording is what distinguishes the two
     // constants. Costs nothing despite the item count -- the floor is priced
     // and refused before any pair is scored.
@@ -355,20 +393,23 @@ TEST(KMedoidsStreamingTest, TheDefaultBudgetAdmitsTheSizesItIsCalibratedFor) {
     ASSERT_EQ(defaulted.max_comparisons, 0u) << "0 must still mean the default";
     try {
         k_medoids_cluster(huge, defaulted);
-        FAIL() << "the default budget admitted a 4.0e11-comparison floor";
+        FAIL() << "the default budget admitted a 4.1e11-comparison floor";
     } catch (const std::invalid_argument& error) {
+        const size_t farthest_first =
+            detail::unavoidable_comparisons(100000, 20, KMedoidsInit::FarthestFirst);
         EXPECT_NE(std::string(error.what()).find(
-                      "init=farthest_first would need 209999900000 instead, "
-                      "which fits within this limit."),
+                      "init=farthest_first would need " +
+                      std::to_string(farthest_first) +
+                      " instead, which fits within this limit."),
                   std::string::npos)
             << error.what();
     }
 }
 
 // The refusal's advice is release-note text, and no rule of thumb about it is
-// true across the range: Build's floor is 2k passes over every pair against
-// farthest-first's k + 1, so switching saves nothing at k = 1, a quarter at
-// k = 2, and under half however large k grows. Pricing both floors for the
+// true across the range: Build's floor is 2k + 1 passes over every pair
+// against farthest-first's k + 2, so switching saves nothing at k = 1, a fifth
+// at k = 2, and under half however large k grows. Pricing both floors for the
 // k actually asked for is what makes the advice answerable; suppressing it
 // where it saves nothing is what stops it sending a caller in a circle.
 TEST(KMedoidsStreamingTest, ARefusalPricesTheAlternativeForTheMedoidCountAsked) {
@@ -418,7 +459,9 @@ TEST(KMedoidsStreamingTest, AnExhaustedBudgetStopsTheSameWayAtEveryThreadCount) 
         options.n_clusters = 3;
         options.init = KMedoidsInit::FarthestFirst;
         options.num_threads = threads;
-        // Enough for the unavoidable part plus exactly one swap sweep.
+        // One sweep past the floor. The line fixture accepts two swaps before
+        // it verifies, so the third scan leaves too little for the
+        // verification pass and the run stops ahead of it.
         options.max_comparisons =
             detail::unavoidable_comparisons(40, 3, KMedoidsInit::FarthestFirst) +
             detail::sweep_comparisons(40);
@@ -435,101 +478,131 @@ TEST(KMedoidsStreamingTest, AnExhaustedBudgetStopsTheSameWayAtEveryThreadCount) 
     }
 }
 
-// The budget's job is to refuse a run it cannot afford, so it must never
-// price the floor *below* what the floor costs. For Explicit init it prices
-// k verification sweeps plus the n * k cache fill, while the run that just
-// fits spends the cache fill alone: the between-passes check stops the loop
-// before best_predicted_swap, so no verification pass ever runs. The gap is
-// the safety margin, and this pins its direction -- a formula that drifted
-// under the real floor would wave through runs it exists to refuse.
-TEST(KMedoidsStreamingTest, AnExplicitRunAtItsPricedFloorOnlyFillsTheCache) {
-    const size_t n = 50;
-    const size_t k = 4;
-    CountingComparison comparison(n, GateFacts());
+// Two groups far apart, with the explicit start at the centre of each: no
+// swap improves it, so the cheapest run there is -- fill the cache, scan once
+// for a predicted swap, find none, verify -- is the whole run. The floor
+// prices exactly that, so a budget at the floor must converge. It used to
+// charge the verification pass twice, once in the floor and again from the
+// loop's allowance, and price no scan ahead of it, so a run at the floor
+// stopped before the scan and could never converge however good its start.
+TEST(KMedoidsStreamingTest, AnOptimalExplicitStartConvergesAtItsFloor) {
+    const std::vector<double> groups = Positions({0, 1, 2, 100, 101, 102});
+    const size_t n = 6;
+    const size_t k = 2;
+    PairCountingComparison comparison(n, groups);
     KMedoidsOptions options;
     options.n_clusters = k;
     options.init = KMedoidsInit::Explicit;
-    options.initial_medoids = {0, 1, 2, 3};
+    options.initial_medoids = {1, 4};
     options.max_comparisons =
         detail::unavoidable_comparisons(n, k, KMedoidsInit::Explicit);
 
     const KMedoidsResult result = k_medoids_cluster(comparison, options);
-    EXPECT_FALSE(result.Converged());
+    EXPECT_TRUE(result.Converged());
     EXPECT_EQ(result.NumIterations(), 0u);
-    // One column per slot, less the k diagonal entries the source answers
-    // without scoring.
-    EXPECT_EQ(comparison.Count(), n * k - k);
-    EXPECT_LT(comparison.Count(), options.max_comparisons);
+    EXPECT_EQ(result.Medoids(), (std::vector<size_t>{1, 4}));
+    // The other direction matters as much: a floor priced below what the run
+    // spends would wave through runs it exists to refuse.
+    EXPECT_LE(comparison.Total(), options.max_comparisons);
 }
 
-// The defect this guards, and the reason the loop checks twice: the
-// verification pass rescans every item for each of the k slots, so it costs k
-// sweeps. Charged as one, a budget that admitted it was overrun by a factor
-// of k -- at exactly this shape, 11466 comparisons spent against a limit of
-// 5100. Priced properly the pass does not start unless all k sweeps fit, and
-// that limit is refused outright instead.
+TEST(KMedoidsStreamingTest, OneComparisonBelowTheFloorIsRefused) {
+    const size_t n = 6;
+    const size_t k = 2;
+    PairCountingComparison comparison(n, Positions({0, 1, 2, 100, 101, 102}));
+    KMedoidsOptions options;
+    options.n_clusters = k;
+    options.init = KMedoidsInit::Explicit;
+    options.initial_medoids = {1, 4};
+    options.max_comparisons =
+        detail::unavoidable_comparisons(n, k, KMedoidsInit::Explicit) - 1;
+
+    EXPECT_THROW(k_medoids_cluster(comparison, options), std::invalid_argument);
+    EXPECT_EQ(comparison.Total(), 0u);
+}
+
+// The reason the loop checks twice: the verification pass rescans every item
+// for each of the k slots, so it costs k sweeps. Charged as one, a budget that
+// admitted it was overrun by a factor of k -- 11466 comparisons spent against
+// a limit of 5100 at n = 50, k = 4. Priced properly the pass does not start
+// unless all k sweeps fit.
+//
+// Both explicit medoids start in one group, so the run accepts one swap, to
+// the optimum, and must then scan again and verify. At the floor the first
+// scan spends the sweep the floor reserves, the second fits inside the
+// verification reservation, and what is left cannot pay for the k-sweep pass:
+// the run stops between the two rather than starting a pass it cannot finish.
 TEST(KMedoidsStreamingTest, TheVerificationPassOnlyRunsWhenItsKSweepsFit) {
-    const size_t n = 50;
-    const size_t k = 4;
+    const std::vector<double> groups = Positions({0, 1, 2, 100, 101, 102});
+    const size_t n = 6;
+    const size_t k = 2;
     const size_t floor =
         detail::unavoidable_comparisons(n, k, KMedoidsInit::Explicit);
     const size_t sweep = detail::sweep_comparisons(n);
-    const size_t verification = detail::verification_comparisons(n, k);
 
     KMedoidsOptions options;
     options.n_clusters = k;
     options.init = KMedoidsInit::Explicit;
-    options.initial_medoids = {0, 1, 2, 3};
+    options.initial_medoids = {0, 1};
 
-    // One predicted-delta scan fits, the verification pass behind it does not,
-    // so the run stops between the two rather than starting a pass it cannot
-    // pay for.
-    CountingComparison stopped(n, GateFacts());
-    options.max_comparisons = floor + sweep;
+    PairCountingComparison stopped(n, groups);
+    options.max_comparisons = floor;
     const KMedoidsResult early = k_medoids_cluster(stopped, options);
     EXPECT_FALSE(early.Converged());
-    EXPECT_EQ(early.NumIterations(), 0u);
-    EXPECT_LE(stopped.Count(), options.max_comparisons);
+    EXPECT_EQ(early.NumIterations(), 1u);
+    EXPECT_EQ(early.Medoids(), (std::vector<size_t>{1, 4}));
+    EXPECT_LE(stopped.Total(), options.max_comparisons);
 
-    // k sweeps more and the pass runs. Convergence is the witness that it did:
-    // only verification_pass can set it.
-    CountingComparison verified(n, GateFacts());
-    options.max_comparisons = floor + sweep + verification;
+    // One sweep more and the pass runs. Convergence is the witness that it
+    // did: only verification_pass can set it.
+    PairCountingComparison verified(n, groups);
+    options.max_comparisons = floor + sweep;
     const KMedoidsResult full = k_medoids_cluster(verified, options);
     EXPECT_TRUE(full.Converged());
-    EXPECT_LE(verified.Count(), options.max_comparisons);
-    EXPECT_GT(verified.Count(), stopped.Count());
+    EXPECT_EQ(full.NumIterations(), 1u);
+    EXPECT_LE(verified.Total(), options.max_comparisons);
+    EXPECT_GT(verified.Total(), stopped.Total());
 }
 
-// Both halves of what the floor does and does not pay for, at the shape that
-// used to expose it: k == 1 with BUILD, where no verification sweep runs and
-// so no over-pricing is left over to absorb a mistake. The floor now covers
-// the init passes -- it prices k of them, and BUILD really makes k, the
-// global-medoid pass included. What it still leaves out is the O(n * k) row
-// bookkeeping around those passes: BUILD refreshes its nearest-distance table
-// once per step. That remainder is deliberately unpriced, so it is pinned at
-// its exact size rather than left to drift.
+// Both halves of what the floor does and does not pay for, at k == 1 with
+// BUILD, where the verification pass is a single sweep and so leaves the least
+// over-pricing to absorb a mistake. The floor covers the init passes -- it
+// prices k of them, and BUILD really makes k, the global-medoid pass
+// included. What it leaves out is the O(n * k) row bookkeeping around those
+// passes: BUILD refreshes its nearest-distance table once per step. That
+// remainder is deliberately unpriced, so it is pinned at its exact size rather
+// than left to drift. An explicit run from the medoid BUILD picks shares
+// everything else -- the cache fill, the scan, the verification -- so the
+// difference between the two is BUILD's initializer alone.
 TEST(KMedoidsStreamingTest, ABuildFloorCoversItsInitPassesButNotItsRowBookkeeping) {
     const size_t n = 50;
     const size_t k = 1;
-    CountingComparison comparison(n, GateFacts());
+    CountingComparison built(n, GateFacts());
     KMedoidsOptions options;
     options.n_clusters = k;
     options.init = KMedoidsInit::Build;
     options.max_comparisons =
         detail::unavoidable_comparisons(n, k, KMedoidsInit::Build);
-
-    const KMedoidsResult result = k_medoids_cluster(comparison, options);
-    EXPECT_FALSE(result.Converged());
-    // The global-medoid pass, the nearest-table fill, and the cache column.
-    EXPECT_EQ(comparison.Count(), detail::sweep_comparisons(n) + 2 * (n - 1));
+    const KMedoidsResult from_build = k_medoids_cluster(built, options);
+    EXPECT_TRUE(from_build.Converged());
     // Covered, where an init priced at k - 1 passes left it 48 over.
-    EXPECT_LE(comparison.Count(), options.max_comparisons);
-    // And the unpriced remainder, over the one init pass and the cache fill
-    // the formula does cover, is exactly the row bookkeeping.
-    const size_t priced_before_verification =
-        k * detail::sweep_comparisons(n) + n * k;
-    EXPECT_EQ(comparison.Count() - priced_before_verification, n - 2);
+    EXPECT_LE(built.Count(), options.max_comparisons);
+
+    CountingComparison explicit_start(n, GateFacts());
+    options.init = KMedoidsInit::Explicit;
+    options.initial_medoids = from_build.Medoids();
+    options.max_comparisons =
+        detail::unavoidable_comparisons(n, k, KMedoidsInit::Explicit);
+    const KMedoidsResult from_explicit = k_medoids_cluster(explicit_start, options);
+    EXPECT_TRUE(from_explicit.Converged());
+
+    // The global-medoid pass is the one sweep the formula prices for BUILD;
+    // the nearest-table fill, one row with the diagonal answered free, is
+    // the unpriced remainder.
+    const size_t init_priced = detail::setup_comparisons(n, k, KMedoidsInit::Build) -
+                               detail::setup_comparisons(n, k, KMedoidsInit::Explicit);
+    EXPECT_EQ(init_priced, detail::sweep_comparisons(n));
+    EXPECT_EQ(built.Count() - explicit_start.Count() - init_priced, n - 1);
 }
 
 // The ledger on the path it actually has to hold on. Every other counting

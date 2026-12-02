@@ -4005,12 +4005,14 @@ def k_medoids(items=_MISSING, *, distance_matrix=_MISSING, n_clusters=2,
     :param max_comparisons: The comparison forms only: the most pair
         comparisons a streamed run may make, counting one pass over every
         pair as ``N * (N - 1)``. None applies the native default. The work no
-        run can avoid -- the initializer, the medoid column cache and one
-        verification pass -- is priced before any pair is scored and the call
-        refused if it exceeds the budget: ``init="build"`` spends
-        ``n_clusters`` passes initializing where ``init="farthest_first"``
-        spends one, and both then pay the verification's ``n_clusters``, so
-        the floors are ``2 * n_clusters`` passes against ``n_clusters + 1``.
+        run can avoid -- the initializer, the medoid column cache, one scan
+        for a swap and one verification pass, which is what a run whose
+        starting medoids are already optimal spends -- is priced before any
+        pair is scored and the call refused if it exceeds the budget:
+        ``init="build"`` spends ``n_clusters`` passes initializing where
+        ``init="farthest_first"`` spends one, and both then pay the scan's one
+        and the verification's ``n_clusters``, so the floors are
+        ``2 * n_clusters + 1`` passes against ``n_clusters + 2``.
         A refusal prices the floor for the ``n_clusters`` asked for, and one
         under ``init="build"`` prices farthest-first's floor beside it, that
         being the one switch a caller can make without supplying medoids --
@@ -4020,7 +4022,8 @@ def k_medoids(items=_MISSING, *, distance_matrix=_MISSING, n_clusters=2,
         ``max_iterations``.
         The bound is a brake rather than a ceiling: it is accurate to within
         an additive ``O(n_clusters * item count)``, the per-pass row
-        bookkeeping being left unpriced.
+        bookkeeping being left unpriced, plus about one item count per swap
+        tried for the refreshed medoid column.
     :param kwargs: Comparison options, with ``comparison=`` only.
     :returns: KMedoidsResult with labels, clusters, medoids, cost, iteration
         count, and convergence. A comparison form returns exactly what the
