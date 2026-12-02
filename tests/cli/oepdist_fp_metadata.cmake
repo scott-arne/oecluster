@@ -81,3 +81,34 @@ expect_param("${torsions}" torsions torsion_atom_count 5)
 # regression Task 4 shipped and this test exists to prevent.
 run_fp(sim sim --sim)
 expect_param("${sim}" sim similarity ON)
+
+# Every family records atom_type and bond_type; only circular, tree and path
+# fill them.
+expect_param("${defaults}" defaults atom_type "")
+expect_param("${defaults}" defaults bond_type "")
+
+# An OpenEye run records the values its fingerprints were built with, which are
+# OpenEye's defaults for the type (toolkit 2026.1), not the 2048/1/30 shared
+# defaults.
+run_fp(circular circular --fp-type circular)
+expect_param("${circular}" circular fp_type circular)
+expect_param("${circular}" circular numbits 4096)
+expect_param("${circular}" circular min_distance 0)
+expect_param("${circular}" circular max_distance 5)
+expect_param("${circular}" circular atom_type "AtmNum|Arom|Chiral|FCharge|HCount|EqHalo")
+expect_param("${circular}" circular bond_type Order)
+
+run_fp(circular_set circular_set
+       --fp-type circular --numbits 1024 --max-distance 3
+       --atom-type DefaultTreeAtom --bond-type "Order|Chiral")
+expect_param("${circular_set}" circular_set numbits 1024)
+expect_param("${circular_set}" circular_set min_distance 0)
+expect_param("${circular_set}" circular_set max_distance 3)
+expect_param("${circular_set}" circular_set atom_type "AtmNum|Arom|Chiral|FCharge|HvyDeg|Hyb")
+expect_param("${circular_set}" circular_set bond_type "Order|Chiral")
+
+run_fp(maccs maccs --fp-type maccs)
+expect_param("${maccs}" maccs fp_type maccs)
+expect_param("${maccs}" maccs numbits 166)
+expect_param("${maccs}" maccs atom_type "")
+expect_param("${maccs}" maccs bond_type "")

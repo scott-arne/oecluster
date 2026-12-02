@@ -68,12 +68,15 @@ expect_refused(torsion_atom_count_on_morgan
 expect_accepted(torsion_atom_count_on_torsions
                 --fp-type topological_torsions --torsion-atom-count 5)
 
-# The remedy has to name a family that actually reads the option. The message
+# The remedy has to name families that actually read the option. The message
 # for --max-distance under morgan offers --radius, which morgan does read, and
-# --fp-type atom_pair, which reads --max-distance.
-expect_refused(remedy_names_a_single_family
-               "Use --radius instead, or select --fp-type atom_pair."
+# the four families that read --max-distance.
+expect_refused(remedy_names_the_owning_families
+               "it belongs to atom_pair, circular, tree and path. Use --radius instead, or select one of those families with --fp-type."
                --fp-type morgan --max-distance 4)
+expect_refused(remedy_names_a_single_family
+               "Use --min-distance/--max-distance instead, or select --fp-type morgan."
+               --fp-type atom_pair --radius 3)
 
 # --- The default value is not an absent option ---
 
@@ -154,3 +157,67 @@ if(EXISTS "${WORK_DIR}/max_distance_on_morgan.npy")
     message(FATAL_ERROR
             "max_distance_on_morgan: a matrix was written for a refused invocation")
 endif()
+
+# --- The OpenEye types ---
+
+expect_accepted(circular_reads_its_options
+                --fp-type circular --numbits 1024 --min-distance 1 --max-distance 3
+                --atom-type "AtmNum|Arom" --bond-type Order)
+expect_accepted(tree_reads_max_distance --fp-type tree --max-distance 2)
+expect_accepted(path_reads_atom_type --fp-type path --atom-type DefaultPathAtom)
+
+expect_refused(radius_on_circular
+               "--radius does not apply to --fp-type circular; it belongs to morgan. Use --min-distance/--max-distance instead, or select --fp-type morgan."
+               --fp-type circular --radius 3)
+expect_refused(torsion_atom_count_on_path
+               "--torsion-atom-count does not apply to --fp-type path"
+               --fp-type path --torsion-atom-count 5)
+expect_refused(atom_type_on_morgan
+               "--atom-type does not apply to --fp-type morgan; it belongs to circular, tree and path."
+               --fp-type morgan --atom-type AtmNum)
+expect_refused(bond_type_on_atom_pair
+               "--bond-type does not apply to --fp-type atom_pair"
+               --fp-type atom_pair --bond-type Order)
+
+foreach(option IN ITEMS --numbits --min-distance --max-distance)
+    expect_refused(maccs_refuses${option}
+                   "${option} does not apply to --fp-type maccs: maccs is a fixed 166-key fingerprint"
+                   --fp-type maccs ${option} 3)
+endforeach()
+expect_refused(maccs_refuses_atom_type
+               "--atom-type does not apply to --fp-type maccs: maccs is a fixed 166-key fingerprint"
+               --fp-type maccs --atom-type AtmNum)
+expect_refused(maccs_refuses_bond_type
+               "--bond-type does not apply to --fp-type maccs: maccs is a fixed 166-key fingerprint"
+               --fp-type maccs --bond-type Order)
+
+foreach(family IN ITEMS circular tree path maccs)
+    expect_refused(use_chirality_on_${family}
+                   "--use-chirality does not apply to --fp-type ${family}: OpenEye fingerprints take chirality from Chiral"
+                   --fp-type ${family} --use-chirality)
+endforeach()
+expect_accepted(use_chirality_on_atom_pair --fp-type atom_pair --use-chirality)
+
+# Library refusals reach the command line.
+expect_refused(lingo_is_refused "is not a fixed-width bit vector" --fp-type lingo)
+expect_refused(openeye_storage_is_binary_only
+               "supports only storage='binary'"
+               --fp-type circular --storage count --metric manhattan)
+expect_refused(unparseable_atom_type "atom_type 'AtomicNumber'"
+               --fp-type circular --atom-type AtomicNumber)
+expect_refused(replaced_width "numbits=4096 instead of the requested 8"
+               --fp-type path --numbits 8)
+
+# --- Help text ---
+
+execute_process(COMMAND "${OEPDIST}" fp --help
+                RESULT_VARIABLE help_status
+                OUTPUT_VARIABLE help_text
+                ERROR_VARIABLE help_stderr)
+foreach(needle IN ITEMS circular tree path maccs --atom-type --bond-type
+                        "OpenEye's default")
+    string(FIND "${help_text}" "${needle}" found)
+    if(found EQUAL -1)
+        message(FATAL_ERROR "oepdist fp --help does not mention \"${needle}\".\n${help_text}")
+    endif()
+endforeach()

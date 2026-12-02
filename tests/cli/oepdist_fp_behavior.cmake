@@ -56,3 +56,18 @@ expect_different(--torsion-atom-count "${torsion_4_digest}" "${torsion_5_digest}
 hash_fp(achiral_digest chiral.smi achiral)
 hash_fp(chiral_digest chiral.smi chiral --use-chirality)
 expect_different(--use-chirality "${achiral_digest}" "${chiral_digest}")
+
+# The OpenEye types run end to end, and --atom-type and --max-distance reach
+# OEGraphSim rather than only the sidecar. (--numbits reaching it is pinned by
+# the replaced_width refusal in oepdist_fp_explicitness.cmake.)
+hash_fp(circular_digest mols.smi circular --fp-type circular)
+hash_fp(circular_atomic_digest mols.smi circular_atomic --fp-type circular --atom-type AtmNum)
+expect_different(--atom-type "${circular_digest}" "${circular_atomic_digest}")
+
+hash_fp(path_digest mols.smi path --fp-type path)
+hash_fp(path_short_digest mols.smi path_short --fp-type path --max-distance 1)
+expect_different(--max-distance "${path_digest}" "${path_short_digest}")
+
+hash_fp(tree_digest mols.smi tree --fp-type tree)
+hash_fp(maccs_digest mols.smi maccs --fp-type maccs)
+expect_different(--fp-type "${tree_digest}" "${maccs_digest}")
