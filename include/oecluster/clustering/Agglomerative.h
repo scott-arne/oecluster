@@ -122,8 +122,9 @@ AgglomerativeResult agglomerative_cluster(
  * :returns: Labels, clusters, and merge tree metadata.
  * :raises std::invalid_argument: If options are invalid, linkage is not Single,
  *     or n_clusters exceeds the item count without a distance_threshold.
- * :raises ComparisonError: If the comparison is ROCS, reports similarities, a
- *     non-zero self-distance, or missing='propagate'.
+ * :raises ComparisonError: If the comparison does not declare
+ *     PairwiseComparison::IsRepeatable(), as ROCS does not, or reports
+ *     similarities, a non-zero self-distance, or missing='propagate'.
  * :raises std::runtime_error: If a distance is non-finite, naming the pair.
  */
 AgglomerativeResult agglomerative_cluster(

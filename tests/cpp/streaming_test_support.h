@@ -63,6 +63,7 @@ public:
     }
     size_t Size() const override { return n_; }
     std::string ComparisonName() const override { return "constant"; }
+    bool IsRepeatable() const override { return true; }
 
 private:
     size_t n_;
@@ -103,6 +104,11 @@ public:
     }
     size_t Size() const override { return n_; }
     std::string ComparisonName() const override { return "scripted"; }
+    // A deliberate lie: the declaration lets the comparison past the
+    // up-front refusal to the builder's own checks, which are the backstop
+    // for a comparison that declares repeatability and breaks it, and are
+    // what these tests exercise.
+    bool IsRepeatable() const override { return true; }
 
     size_t Evaluations() const { return evaluations_->load(); }
 

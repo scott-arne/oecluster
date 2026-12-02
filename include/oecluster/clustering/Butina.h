@@ -76,8 +76,8 @@ ButinaResult butina_cluster(const StorageBackend& storage, const ButinaOptions& 
  * :returns: As the storage overload.
  * :raises std::invalid_argument: On a negative threshold.
  * :raises ComparisonError: If the comparison reports similarities, a
- *     non-zero self-distance, or values that may be NaN; or if it is a ROCS
- *     comparison, which is not certified for the repeated scoring this does.
+ *     non-zero self-distance, or values that may be NaN; or if it does not
+ *     declare PairwiseComparison::IsRepeatable(), as ROCS does not.
  * :raises std::runtime_error: If a comparison returns NaN or infinity.
  * :raises std::length_error: If the graph would exceed its limit.
  * :raises std::logic_error: If the two passes disagree on a row's size.

@@ -89,6 +89,29 @@ public:
     virtual bool RunsOpenEyeCode() const { return true; }
 
     /**
+     * @brief Whether ``Compare(i, j)`` returns identical bits whatever the
+     * clone has scored before.
+     *
+     * The clustering paths that score straight from a comparison -- the
+     * threshold graph behind Butina, DBSCAN and sphere exclusion, HDBSCAN,
+     * single linkage and k-medoids -- read a pair more than once, or in an
+     * order unlike a matrix fill, on whichever clone a worker holds. Their
+     * results are exact, and match the matrix overloads, only when every
+     * read of a pair returns the same value. Those paths refuse a
+     * comparison that does not declare this with ``ComparisonError``.
+     *
+     * The default is ``false`` because the property cannot be inferred, and
+     * a comparison that violates it does not fail loudly: it yields a
+     * plausible clustering that depends on the thread schedule. A subclass
+     * should return ``true`` only once its scores are known not to depend on
+     * clone history, as ``test_comparison_repeatability.cpp`` establishes for
+     * the comparisons this library certifies.
+     *
+     * :returns: ``true`` when every call scores a pair the same way.
+     */
+    virtual bool IsRepeatable() const { return false; }
+
+    /**
      * @brief Optionally compute all pairwise values in bulk.
      *
      * Implementations that own a more efficient batch kernel can override this

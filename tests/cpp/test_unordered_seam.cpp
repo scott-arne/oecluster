@@ -75,8 +75,9 @@ DenseStorage MakeStorage(double (*value)(size_t, size_t)) {
     return storage;
 }
 
-/// Directional, and symmetrizing only through the seam. Named something other
-/// than "rocs" so that none of the refusals in DiversityValidation.h fires.
+/// Directional, and symmetrizing only through the seam. None of the readers
+/// below refuses an unrepeatable comparison, so it declares nothing about
+/// IsRepeatable().
 class DirectionalComparison : public PairwiseComparison {
 public:
     double Compare(size_t i, size_t j) override { return Directed(i, j); }

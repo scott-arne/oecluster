@@ -82,43 +82,42 @@ inline size_t verification_comparisons(size_t n, size_t k) {
 }
 
 /**
- * @brief Comparisons a run must make whatever the swap loop does.
+ * @brief Sweeps the initializer makes before the swap loop starts.
  *
- * The initializer, the one-off medoid column cache fill, and one verification
- * pass: ``(init sweeps + k) * n * (n - 1) + n * k``. Nothing here depends on
- * the iteration count, which is what makes refusing on it honest.
- *
- * :param n: Item count.
  * :param k: Medoid count.
  * :param init: Initialization strategy.
- * :returns: The comparison count, saturating rather than wrapping.
+ * :returns: The sweep count.
  */
-inline size_t unavoidable_comparisons(size_t n, size_t k, KMedoidsInit init) {
-    const size_t sweep = sweep_comparisons(n);
-    size_t init_sweeps = 0;
+inline size_t initializer_sweeps(size_t k, KMedoidsInit init) {
     switch (init) {
         case KMedoidsInit::Build:
             // k, not k - 1: build_initialize() opens with a global-medoid
             // pass to pick the first seed and only then loops k - 1 times.
-            init_sweeps = k;
-            break;
+            return k;
         case KMedoidsInit::FarthestFirst:
-            init_sweeps = 1;
-            break;
+            return 1;
         case KMedoidsInit::Explicit:
-            init_sweeps = 0;
-            break;
+            return 0;
     }
+    return 0;
+}
+
+/**
+ * @brief Whole sweeps plus the medoid column cache fill.
+ *
+ * Shared by the two prices below, which differ only in how many sweeps they
+ * count.
+ *
+ * :param n: Item count.
+ * :param k: Medoid count.
+ * :param sweeps: Sweep count.
+ * :returns: ``sweeps * n * (n - 1) + n * k``, saturating rather than wrapping.
+ */
+inline size_t sweeps_and_cache_fill(size_t n, size_t k, size_t sweeps) {
     // Saturate: these products reach 1e10 at n = 100000 and the caller
-    // compares against a budget, so a wrap would read as cheap work. The
-    // sweep count is summed before it is multiplied, so it is guarded too --
-    // Build's total is 2k, which wraps from k = 2^63 up, and this fires at
-    // exactly that boundary.
+    // compares against a budget, so a wrap would read as cheap work.
+    const size_t sweep = sweep_comparisons(n);
     const size_t limit = static_cast<size_t>(-1);
-    if (init_sweeps > limit - k) {
-        return limit;
-    }
-    const size_t sweeps = init_sweeps + k;
     if (sweep != 0 && sweeps > limit / sweep) {
         return limit;
     }
@@ -127,6 +126,52 @@ inline size_t unavoidable_comparisons(size_t n, size_t k, KMedoidsInit init) {
         return limit;
     }
     return sweeps_total + n * k;
+}
+
+/**
+ * @brief Comparisons spent before the swap loop starts.
+ *
+ * The initializer and the one-off medoid column cache fill:
+ * ``init sweeps * n * (n - 1) + n * k``. The streamed entry point keeps this
+ * back from the budget and hands the swap loop the rest, so the loop's own
+ * per-pass charges are the only charges its passes incur.
+ *
+ * :param n: Item count.
+ * :param k: Medoid count.
+ * :param init: Initialization strategy.
+ * :returns: The comparison count, saturating rather than wrapping.
+ */
+inline size_t setup_comparisons(size_t n, size_t k, KMedoidsInit init) {
+    return sweeps_and_cache_fill(n, k, initializer_sweeps(k, init));
+}
+
+/**
+ * @brief Comparisons a run must make whatever the swap loop does.
+ *
+ * The least work any run does, which is the work of one that converges at
+ * once: the setup above, then one predicted-delta sweep that finds no
+ * improving swap, then one verification pass that confirms it --
+ * ``(init sweeps + 1 + k) * n * (n - 1) + n * k``. Nothing here depends on
+ * the iteration count, which is what makes refusing on it honest, and the
+ * two loop passes are reserved for the loop to spend rather than priced
+ * beside its own charges: a floor that charged the verification pass twice
+ * and left out the sweep ahead of it could never converge at its own value.
+ *
+ * :param n: Item count.
+ * :param k: Medoid count.
+ * :param init: Initialization strategy.
+ * :returns: The comparison count, saturating rather than wrapping.
+ */
+inline size_t unavoidable_comparisons(size_t n, size_t k, KMedoidsInit init) {
+    // The sweep count is summed before it is multiplied, so it is guarded too
+    // -- Build's total is 2k + 1, which wraps from k = 2^63 up, and this
+    // fires at exactly that boundary.
+    const size_t limit = static_cast<size_t>(-1);
+    const size_t init_sweeps = initializer_sweeps(k, init);
+    if (k == limit || init_sweeps > limit - (k + 1)) {
+        return limit;
+    }
+    return sweeps_and_cache_fill(n, k, init_sweeps + 1 + k);
 }
 
 }  // namespace OECluster::detail

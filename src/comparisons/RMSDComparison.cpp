@@ -312,4 +312,8 @@ GateFacts RMSDComparison::Facts() const {
     return facts;
 }
 
+bool RMSDComparison::IsRepeatable() const {
+    return true;
+}
+
 }  // namespace OECluster

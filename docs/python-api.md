@@ -637,9 +637,9 @@ figure.
 
 | Case | Comparisons | Comparison work | Predicted wall time, default chunking |
 | --- | ---: | ---: | ---: |
-| 10,000 items, `n_clusters=20`, `init="build"` | 4.0e9 | about 2.4 minutes | about 1 minute (work / 2.44) |
-| 45,000 items, `n_clusters=20`, `init="farthest_first"` | 4.2e10 | about 25 minutes | about 2.3 minutes (work / 10.99) |
-| 45,000 items, `n_clusters=20`, `init="build"` | 8.1e10 | about 48 minutes | about 4.4 minutes (work / 10.99) |
+| 10,000 items, `n_clusters=20`, `init="build"` | 4.1e9 | about 2.4 minutes | about 1 minute (work / 2.44) |
+| 45,000 items, `n_clusters=20`, `init="farthest_first"` | 4.5e10 | about 26 minutes | about 2.4 minutes (work / 10.99) |
+| 45,000 items, `n_clusters=20`, `init="build"` | 8.3e10 | about 49 minutes | about 4.5 minutes (work / 10.99) |
 
 Read the third column as work and the fourth as a prediction. **No figure in
 this table is a measured wall clock.** The fourth column divides the work by
@@ -647,13 +647,13 @@ the parallelism the default `chunk_size` delivers at that size (below); that
 model reproduces every row of the measured grid to within 3.3% and the
 10,000-item row to 0.7%, which is why it is quoted, but it remains a model.
 At 45,000 items the work figure is about 11x the predicted elapsed time, so
-"48 minutes" describes the work and not the clock. These three are also
-*floors* -- the initializer, the column fill, and the verification pass, which
-costs `n_clusters` passes of its own rather than one -- and a real run adds a
-pass per swap iteration on top, plus the final scan that finds no improving
-swap and ends the loop, which is the `+ 1` in the formula above. With `init="build"` that floor is about
-`2 * n_clusters` passes: `n_clusters` to initialize and `n_clusters` to
-verify.
+"49 minutes" describes the work and not the clock. These three are also
+*floors* -- the initializer, the column fill, the final scan that finds no
+improving swap and ends the loop (the `+ 1` in the formula above), and the
+verification pass, which costs `n_clusters` passes of its own rather than
+one -- and a real run adds a pass per swap iteration on top. With
+`init="build"` that floor is `2 * n_clusters + 1` passes: `n_clusters` to
+initialize, one to scan and `n_clusters` to verify.
 
 So: exact streaming PAM is a tens-of-minutes-of-*work* operation at the sizes
 this feature exists for, which the default chunking is predicted to run in
@@ -668,26 +668,30 @@ whose comparison is far dearer or far cheaper should set a value rather than
 inherit this one. `max_comparisons` is refused with a matrix, which leaves no
 pair to score.
 
-The passes no run can avoid -- the initializer, the column fill and one
-verification pass -- are priced before any pair is scored, and a call that
+The passes no run can avoid -- the initializer, the column fill, one scan
+for a swap and one verification pass, which is exactly what a run whose
+starting medoids are already optimal spends -- are priced before any pair is
+scored, and a call that
 cannot afford them is refused with a `ValueError` that prices both the
 initializer asked for and, under `init="build"`, the farthest-first floor
 beside it:
 
 ```
-k_medoids needs at least 399998000000 pair comparisons before any swap, over
+k_medoids needs at least 409997900000 pair comparisons before any swap, over
 the max_comparisons limit of 300000000000. init=farthest_first would need
-209999900000 instead, which fits within this limit. Raise max_comparisons, or
+219999800000 instead, which fits within this limit. Raise max_comparisons, or
 cluster a matrix from pdist() instead
 ```
 
 That is the default budget at 100,000 items with `n_clusters=20`, where the
-floors are 4.0e11 for `build` and 2.1e11 for `farthest_first`.
+floors are 4.1e11 for `build` and 2.2e11 for `farthest_first`.
 `init="farthest_first"` is the lever the message names: it spends one
 initializing pass against BUILD's `n_clusters`, so the floors are
-`n_clusters + 1` passes against `2 * n_clusters`, and switching therefore
-saves under half however large `n_clusters` grows -- the verification pass
-underneath is what neither initializer can shed.
+`n_clusters + 2` passes against `2 * n_clusters + 1`, and switching therefore
+saves under half however large `n_clusters` grows -- the scan and the
+verification pass underneath are what neither initializer can shed. A budget
+exactly at the floor is enough for a run whose starting medoids are already
+optimal to converge.
 
 Within the budget the swap loop stops between passes once it is spent, which
 reads as `converged=False` with `n_iterations` *below* `max_iterations`; the
@@ -697,8 +701,10 @@ way the partition and its medoids are valid and no optimality claim is made.
 The bound is a brake, not a hard ceiling: it is accurate to within an
 additive `O(n_clusters * N)`, the per-pass row bookkeeping each initializer
 does being left unpriced. That remainder is 0.045% of a pass at 45,000 items
-with `n_clusters=20` and cannot grow into a multiple of the limit, but a
-caller who needs a guarantee rather than a brake should leave that slack when
+with `n_clusters=20` and cannot grow into a multiple of the limit. The medoid
+column refreshed after each swap the loop tries, about `N` comparisons
+against the `N * (N - 1)` pass that found the swap, is unpriced too. A caller
+who needs a guarantee rather than a brake should leave that slack when
 choosing a value.
 
 **`chunk_size` is the tuning lever.** `effective_chunk_size()` is
