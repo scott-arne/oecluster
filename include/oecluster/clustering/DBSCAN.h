@@ -84,8 +84,8 @@ DBSCANResult dbscan_cluster(const StorageBackend& storage, const DBSCANOptions& 
  * :returns: Labels, clusters, and core sample indices.
  * :raises std::invalid_argument: If eps is negative or min_samples is zero.
  * :raises ComparisonError: If the comparison reports similarities, a
- *     non-zero self-distance, or values that may be NaN; or if it is a ROCS
- *     comparison, which is not certified for the repeated scoring this does.
+ *     non-zero self-distance, or values that may be NaN; or if it does not
+ *     declare PairwiseComparison::IsRepeatable(), as ROCS does not.
  * :raises std::runtime_error: If a comparison returns NaN or infinity.
  * :raises std::length_error: If the graph would exceed its limit.
  * :raises std::logic_error: If the two passes disagree on a row's size.

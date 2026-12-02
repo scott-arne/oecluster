@@ -335,4 +335,8 @@ GateFacts MCSComparison::Facts() const {
     return facts;
 }
 
+bool MCSComparison::IsRepeatable() const {
+    return true;
+}
+
 }  // namespace OECluster

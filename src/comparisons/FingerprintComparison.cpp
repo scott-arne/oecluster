@@ -502,6 +502,10 @@ GateFacts FingerprintComparison::Facts() const {
     return facts;
 }
 
+bool FingerprintComparison::IsRepeatable() const {
+    return true;
+}
+
 bool FingerprintComparison::RunsOpenEyeCode() const {
     return false;
 }

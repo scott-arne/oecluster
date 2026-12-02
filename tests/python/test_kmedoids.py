@@ -853,6 +853,37 @@ def test_k_medoids_refuses_a_budget_it_cannot_meet():
                             max_comparisons=1)
 
 
+def test_k_medoids_converges_at_its_floor_from_optimal_medoids():
+    """A budget exactly at the floor converges when no swap improves the start.
+
+    The floor is the least an immediately converging explicit run spends: the
+    medoid column fill, one scan that finds no improving swap, and the
+    ``n_clusters``-pass verification. It used to charge that verification
+    twice and price no scan ahead of it, so no run at the floor converged.
+    """
+    import oecluster
+
+    prebuilt = oecluster.FingerprintComparison(_fp_mols(FP_SMILES))
+    n = len(FP_SMILES)
+    k = 3
+    optimal = oecluster.k_medoids(prebuilt, n_clusters=k)
+    assert optimal.converged is True
+
+    sweep = n * (n - 1)
+    floor = (1 + k) * sweep + n * k
+    at_floor = oecluster.k_medoids(
+        prebuilt, n_clusters=k, init="explicit",
+        initial_medoids=list(optimal.medoids), max_comparisons=floor)
+    assert at_floor.converged is True
+    assert at_floor.n_iterations == 0
+    assert at_floor.medoids == optimal.medoids
+
+    with pytest.raises(ValueError, match=f"needs at least {floor} pair"):
+        oecluster.k_medoids(
+            prebuilt, n_clusters=k, init="explicit",
+            initial_medoids=list(optimal.medoids), max_comparisons=floor - 1)
+
+
 def test_k_medoids_still_takes_the_matrix_positionally():
     """The old call shape keeps working after the signature gains items."""
     import oecluster

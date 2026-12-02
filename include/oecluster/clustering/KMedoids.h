@@ -142,16 +142,20 @@ KMedoidsResult k_medoids_cluster(const StorageBackend& storage,
  * auxiliary memory is ``O(n_clusters * item count)``.
  *
  * ``options.max_comparisons`` bounds that work. The unavoidable part -- the
- * initializer, the medoid column cache, and one verification pass, or
- * ``(init passes + n_clusters) * N * (N - 1) + N * n_clusters`` -- is priced
- * before any pair is scored and refused if it exceeds the budget. The
- * initializer is the smaller part of that: ``KMedoidsInit::Build`` costs
+ * initializer, the medoid column cache, one predicted-delta scan and one
+ * verification pass, or
+ * ``(init passes + 1 + n_clusters) * N * (N - 1) + N * n_clusters`` -- is
+ * priced before any pair is scored and refused if it exceeds the budget. It is
+ * exactly what a run whose starting medoids are already optimal spends, so a
+ * budget at the floor lets that run converge: the scan and the verification
+ * pass are reserved for the swap loop to spend, not charged a second time.
+ * The initializer is the smaller part of that: ``KMedoidsInit::Build`` costs
  * ``n_clusters`` passes over every pair where ``KMedoidsInit::FarthestFirst``
- * costs one, making the floors ``2 * n_clusters`` passes against
- * ``n_clusters + 1``. Switching therefore saves nothing at
- * ``n_clusters == 1``, a quarter at two, and under half however large
- * ``n_clusters`` grows; the verification pass underneath is what neither can
- * shed. A refusal prices the floor for the ``n_clusters`` actually asked for
+ * costs one, making the floors ``2 * n_clusters + 1`` passes against
+ * ``n_clusters + 2``. Switching therefore saves nothing at
+ * ``n_clusters == 1``, a fifth at two, and under half however large
+ * ``n_clusters`` grows; the scan and the verification pass underneath are
+ * what neither can shed. A refusal prices the floor for the ``n_clusters`` actually asked for
  * rather than leaving a rule of thumb to be applied, and a refusal under
  * ``KMedoidsInit::Build`` prices farthest-first's floor beside it and says
  * whether that one would clear the limit. That second price appears under
@@ -167,16 +171,18 @@ KMedoidsResult k_medoids_cluster(const StorageBackend& storage,
  * **``max_comparisons`` is accurate to within an additive
  * ``O(n_clusters * N)``; it is not a hard ceiling, and a run can finish over
  * it.** What is priced is the passes, which is where a streamed run's time
- * goes, and they are priced conservatively -- the verification pass is
- * costed once in the unavoidable part and charged again when it runs. What is
- * not priced is the row bookkeeping each initializer does around its passes:
- * BUILD refreshes its nearest-distance table once per step, and
- * farthest-first folds one row per pick. That remainder is deliberately left
- * out, being a rounding term against the ``O(n_clusters * N^2)`` the limit
- * does price -- 8% of a single pass at ``N = 50, n_clusters = 4``, and 0.045%
- * at ``N = 45000, n_clusters = 20``. It cannot grow into a multiple of the
- * limit, but a caller who needs a guarantee rather than a brake should leave
- * that slack when choosing a value.
+ * goes, each at ``N * (N - 1)`` per sweep although a scan skips the rows of
+ * the current medoids. What is not priced is the row bookkeeping each
+ * initializer does around its passes: BUILD refreshes its nearest-distance
+ * table once per step, and farthest-first folds one row per pick. That
+ * remainder is deliberately left out, being a rounding term against the
+ * ``O(n_clusters * N^2)`` the limit does price -- 8% of a single pass at
+ * ``N = 50, n_clusters = 4``, and 0.045% at ``N = 45000, n_clusters = 20``.
+ * Nor is the medoid column refreshed after each swap the loop tries, about
+ * ``N`` comparisons against the ``N * (N - 1)`` scan that found the swap.
+ * Neither can grow into a multiple of the limit, but a caller who needs a
+ * guarantee rather than a brake should leave that slack when choosing a
+ * value.
  *
  * Unlike the storage overload, a non-finite distance is refused as it is
  * scored rather than assumed absent: a streamed run has no stored matrix for
@@ -191,7 +197,7 @@ KMedoidsResult k_medoids_cluster(const StorageBackend& storage,
  * :raises std::runtime_error: If a scored distance is not finite.
  * :raises ComparisonError: If the comparison reports similarities, a non-zero
  *     self-distance, possibly non-finite values, per-pair feature subsets, or
- *     is a ROCS comparison, which these paths refuse by name.
+ *     does not declare PairwiseComparison::IsRepeatable(), as ROCS does not.
  */
 KMedoidsResult k_medoids_cluster(PairwiseComparison& comparison,
                                  const KMedoidsOptions& options);

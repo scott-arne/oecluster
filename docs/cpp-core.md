@@ -108,6 +108,17 @@ themselves — Butina, DBSCAN, sphere exclusion's neighbor order, agglomerative,
 HDBSCAN and k-medoids — are exactly the ones that refuse a ROCS comparison
 outright.
 
+Those same paths read a pair more than once, or in an order unlike a matrix
+fill, so they need `Compare(i, j)` to return identical bits whatever the clone
+scored before. A comparison states that by overriding
+`PairwiseComparison::IsRepeatable()` to return `true`; the default is `false`,
+and the six paths refuse a comparison that does not declare it with
+`ComparisonError`. Every built-in comparison declares it except
+`ROCSComparison`, so a custom C++ comparison must override it to be clustered
+there. Return `true` only for scores that do not depend on clone history:
+breaking the contract does not fail loudly, it returns a clustering that
+depends on the thread schedule.
+
 The concrete comparisons are:
 
 - `FingerprintComparison` — OEFP fingerprint similarity/distance, configured by

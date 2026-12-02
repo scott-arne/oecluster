@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <numeric>
 #include <random>
@@ -32,7 +33,12 @@
 #include <oechem.h>
 #include <oeomega2.h>
 
+#include "oecluster/Error.h"
 #include "oecluster/StorageBackend.h"
+#include "oecluster/clustering/Agglomerative.h"
+#include "oecluster/clustering/Butina.h"
+#include "oecluster/clustering/HDBSCAN.h"
+#include "oecluster/clustering/KMedoids.h"
 #include "oecluster/comparisons/DescriptorComparison.h"
 #include "oecluster/comparisons/FingerprintComparison.h"
 #include "oecluster/comparisons/MCSComparison.h"
@@ -106,6 +112,10 @@ void ExpectRepeatable(PairwiseComparison& prototype,
                       const std::vector<size_t>& chunk_sizes) {
     const size_t n = prototype.Size();
     ASSERT_GE(n, 2u);
+    // Measuring the property is half of certifying it; the comparison must
+    // also declare it, or the paths these checks stand for refuse it.
+    EXPECT_TRUE(prototype.IsRepeatable())
+        << prototype.ComparisonName() << " does not declare IsRepeatable()";
     const std::vector<Pair> pairs = AllPairs(n);
 
     std::unique_ptr<PairwiseComparison> first = prototype.Clone();
@@ -140,12 +150,15 @@ void ExpectRepeatable(PairwiseComparison& prototype,
                          << "threads " << threads << ", chunk " << chunk);
             options.num_threads = threads;
             options.chunk_size = chunk;
-            // A pass mismatch is the builder's own net for this defect;
-            // reported as a failure so every family still runs.
+            // A pass mismatch is the builder's own net for this defect, and a
+            // refusal is the declaration missing; both are reported as
+            // failures so every family still runs.
             try {
                 EXPECT_EQ(Rows(BuildThresholdNeighborGraph(prototype, options)),
                           expected);
             } catch (const std::logic_error& error) {
+                ADD_FAILURE() << error.what();
+            } catch (const ComparisonError& error) {
                 ADD_FAILURE() << error.what();
             }
         }
@@ -261,6 +274,54 @@ TEST(ComparisonRepeatabilityTest, TheChecksCatchAHistoryDependentComparison) {
     EXPECT_GT(failures.size(), 0);
 }
 
+// The precondition is declared, not inferred, and a comparison that says
+// nothing is refused on every path that depends on it, before a pair is
+// scored. HistoryComparison is the defect itself, so accepting it anywhere
+// would hand back a clustering that depends on the thread schedule.
+TEST(ComparisonRepeatabilityTest, AnUndeclaredComparisonIsRefusedOnEveryPath) {
+    HistoryComparison drifting(6);
+    ASSERT_FALSE(drifting.IsRepeatable());
+    const auto expect_refused = [](const std::function<void()>& call,
+                                   const std::string& caller) {
+        SCOPED_TRACE(caller);
+        try {
+            call();
+            ADD_FAILURE() << caller << " accepted an undeclared comparison";
+        } catch (const ComparisonError& error) {
+            const std::string message = error.what();
+            EXPECT_EQ(message.rfind(caller + " cannot ", 0), 0u) << message;
+            EXPECT_NE(message.find("'history' comparison: it does not declare "
+                                   "repeatable scoring"),
+                      std::string::npos)
+                << message;
+            EXPECT_NE(message.find("pdist()"), std::string::npos) << message;
+        }
+    };
+
+    ThresholdGraphOptions graph;
+    graph.threshold = 1.5;
+    expect_refused([&] { BuildThresholdNeighborGraph(drifting, graph); },
+                   "threshold_graph");
+
+    ButinaOptions butina;
+    butina.distance_threshold = 1.5;
+    expect_refused([&] { butina_cluster(drifting, butina); }, "butina");
+
+    HDBSCANOptions hdbscan;
+    hdbscan.min_cluster_size = 2;
+    hdbscan.min_samples = 2;
+    expect_refused([&] { hdbscan_cluster(drifting, hdbscan); }, "hdbscan");
+
+    AgglomerativeOptions single;
+    single.linkage = AgglomerativeLinkageMethod::Single;
+    expect_refused([&] { agglomerative_cluster(drifting, single); },
+                   "agglomerative");
+
+    KMedoidsOptions kmedoids;
+    kmedoids.n_clusters = 2;
+    expect_refused([&] { k_medoids_cluster(drifting, kmedoids); }, "k_medoids");
+}
+
 TEST(ComparisonRepeatabilityTest, Fingerprint) {
     std::vector<OEChem::OEGraphMol> mols = GraphMols(FINGERPRINT_SMILES);
     FingerprintComparison comparison(Pointers(mols));
@@ -328,7 +389,7 @@ TEST(ComparisonRepeatabilityTest, SuperposeAndSiteHopper) {
 // the instrument above, clone histories, over the pathological fixture, a
 // multiconformer one, and all four score types. Part (c), whole graphs under
 // several thread and chunk settings, is the half that cannot run: the builders
-// refuse ROCS by name before it starts. That gap is why the refusal in
+// refuse ROCS, which does not declare IsRepeatable(), before it starts. That gap is why the refusal in
 // DiversityValidation.h stands even though the evidence it originally cited is
 // gone -- ROCS is uncertified here, not disproved -- and closing it is what a
 // slice that wanted to lift the refusal would have to do first.
@@ -377,6 +438,9 @@ TEST(ComparisonRepeatabilityTest, ROCSScoresDoNotDependOnCloneHistory) {
     EXPECT_GT(comparison.Compare(0, 1), 0.0);
 
     ExpectCloneHistoryDoesNotMatter(comparison);
+    // Measured repeatable here and still not declared so: this half of the
+    // evidence is not the whole of it.
+    EXPECT_FALSE(comparison.IsRepeatable());
 }
 
 TEST(ComparisonRepeatabilityTest, ROCSMulticonformerDoesNotDependOnCloneHistory) {
