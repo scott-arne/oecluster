@@ -357,8 +357,8 @@ fingerprint neighborhood -- it is the only algorithm here that partitions on
 structure, and its clusters come with the scaffold string that names each one.
 
 All clustering functions return a result that subclasses `ClusteringResult`,
-which exposes read-only `labels` (a length-n, scikit-learn-style assignment
-array) and `clusters` (a tuple of member-index tuples). Results support
+which exposes `labels` (a length-n, scikit-learn-style assignment array) and
+`clusters` (a tuple of member-index tuples). Results support
 `len(result)` (number of clusters), iteration over clusters, and `result[i]`
 indexing. Algorithm-specific outputs live on the specific subclass (for
 example `DBSCANResult.core_sample_indices` or `BitBirchResult.centroids`), so a

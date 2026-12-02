@@ -29,8 +29,8 @@ from typing import Any, ClassVar, NamedTuple
 
 import numpy as np
 
-__version__ = "5.29.0"
-__version_info__ = (5, 29, 0)
+__version__ = "5.30.0"
+__version_info__ = (5, 30, 0)
 
 
 _OPENEYE_COMPAT_PRELOAD_PATHS: list[str] = []
@@ -2163,8 +2163,9 @@ def _result_strings(values, field):
 class ClusteringResult:
     """Base clustering result: per-item labels and grouped clusters.
 
-    Results are read-only. ``labels`` is a length-n NumPy ``intp`` array where
-    ``-1`` marks noise; ``clusters`` is a tuple of member-index tuples.
+    The properties cannot be rebound. ``labels`` is a writable, length-n
+    NumPy ``intp`` array where ``-1`` marks noise; ``clusters`` is a tuple of
+    member-index tuples.
     """
 
     def __init__(self, labels, clusters, *, native_owner=None):

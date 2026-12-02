@@ -413,9 +413,8 @@ def test_cdist_accepts_a_numpy_integer_num_threads():
 def test_cdist_names_the_set_of_an_empty_molecule_for_openeye_fingerprints():
     """The comparison is built over ``a + b``, so its own message counts
     across both sets; the caller needs the set and the position in it."""
-    from openeye import oechem
-
     import oecluster
+    from openeye import oechem
 
     def mol(smiles):
         out = oechem.OEGraphMol()

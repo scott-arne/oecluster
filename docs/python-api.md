@@ -152,6 +152,11 @@ Most clustering functions take a `DistanceMatrix`. Two do not: BitBirch takes an
 OEFP fingerprint batch, and Murcko takes molecules directly, because it
 partitions on chemical structure rather than on distance. All of them return a
 result that subclasses `ClusteringResult`.
+A result can also be built by hand, for example to score an external
+partition with `cluster_report`. Its labels and members must be integers:
+each goes through `operator.index`, so a float, a numeric string or `None`
+raises `TypeError`, as `partition_agreement` and `sar_coherence` already
+refuse non-integer bare labels.
 
 ```python
 result = oecluster.butina(dm, threshold=0.35, reordering=False)
