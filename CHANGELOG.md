@@ -2,6 +2,37 @@
 
 This file starts at 5.0.0; earlier releases are not recorded here.
 
+## [Unreleased]
+
+### Added
+
+- **`FingerprintComparison`, `pdist`, `cdist` and `oepdist fp` accept the
+  OpenEye fingerprint types `circular`, `tree`, `path` and `maccs` again.**
+  OEGraphSim generates the fingerprints and OEFP scores them, so every metric
+  available for binary storage applies, and Tanimoto matches
+  `OEGraphSim::OETanimoto`. A width, range or atom or bond type that is not
+  given takes OpenEye's default for the type, read from the installed toolkit
+  (4096 bits for `circular`, `tree` and `path` with toolkit 2026.1).
+  `numbits`, `min_distance` and `max_distance` (`--numbits`, `--min-distance`,
+  `--max-distance`) set them, and the new `atom_type` and `bond_type`
+  (`--atom-type`, `--bond-type`) take OpenEye type expressions such as
+  `AtmNum|Arom|Chiral`. The OpenEye types accept `storage='binary'` only. A
+  value OEGraphSim would replace with one of its own (a width outside
+  16-65535, a circular radius above 10) is refused, as is an input containing
+  an empty molecule. The `oepdist` sidecar records the values the fingerprints
+  were built with and gains `atom_type` and `bond_type`. `lingo` stays
+  unsupported, because its width varies from molecule to molecule.
+
+### Changed
+
+- **`use_chirality` (`--use-chirality`) is refused with the OpenEye fingerprint
+  types.** They take chirality from `Chiral` in `atom_type` and `bond_type`, so
+  the option would be ignored. `morgan`, `atom_pair` and `topological_torsions`
+  still read it.
+- The refusal for `min_distance` and `max_distance` (`--min-distance`,
+  `--max-distance`) under a family that does not read them now lists all four
+  families that do: `atom_pair`, `circular`, `tree` and `path`.
+
 ## [5.29.0] - 2026-10-28
 
 ### Changed
