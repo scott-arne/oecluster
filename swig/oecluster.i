@@ -2053,6 +2053,9 @@ OECLUSTER_POOL_SCOPED_EXCEPTION(OECluster::descriptor_excluded_indices)
 %ignore OECluster::FingerprintComparison::FingerprintComparison(std::shared_ptr<const Impl>);
 %ignore OECluster::FingerprintComparison::TryPDist;
 %ignore OECluster::FingerprintComparison::TryCDist;
+// Python and the CLI route options to the oe_* fields themselves; the resolver
+// is a C++ helper for the constructor and oepdist.
+%ignore OECluster::resolve_openeye_fingerprint_options;
 
 %ignore OECluster::ROCSComparison::ROCSComparison(std::shared_ptr<const SharedData>, const Options&);
 %ignore OECluster::SuperposeComparison::SuperposeComparison(std::shared_ptr<const SharedData>, const Options&);

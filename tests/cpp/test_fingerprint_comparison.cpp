@@ -6,6 +6,10 @@
 #include "oecluster/PDist.h"
 #include "oecluster/Error.h"
 #include <oechem.h>
+#include <oegraphsim.h>
+#include <oefp/openeye.h>
+#include <vector>
+#include "../../src/comparisons/OpenEyeFingerprint.h"
 #include <cmath>
 #include <string>
 
@@ -30,6 +34,241 @@ protected:
     std::vector<OEChem::OEGraphMol> graph_mols_;
     std::vector<OEChem::OEMolBase*> mols_;
 };
+
+namespace {
+
+struct OpenEyeType {
+    const char* family;
+    unsigned int code;
+};
+
+const OpenEyeType PARAMETERIZED_OPENEYE_TYPES[] = {
+    {"circular", OEGraphSim::OEFPType::Circular},
+    {"tree", OEGraphSim::OEFPType::Tree},
+    {"path", OEGraphSim::OEFPType::Path},
+};
+
+const OpenEyeType ALL_OPENEYE_TYPES[] = {
+    {"circular", OEGraphSim::OEFPType::Circular},
+    {"tree", OEGraphSim::OEFPType::Tree},
+    {"path", OEGraphSim::OEFPType::Path},
+    {"maccs", OEGraphSim::OEFPType::MACCS166},
+};
+
+FingerprintOptions openeye_options(const char* family) {
+    FingerprintOptions opts;
+    opts.fp_type = family;
+    return opts;
+}
+
+/// Run *fn* and return the ComparisonError message it throws.
+template <typename Fn>
+std::string comparison_error_message(Fn&& fn) {
+    try {
+        fn();
+    } catch (const ComparisonError& error) {
+        return error.what();
+    }
+    ADD_FAILURE() << "expected ComparisonError";
+    return {};
+}
+
+}  // namespace
+
+TEST(OpenEyeFamily, FoldsSpellingsAndExcludesLingo) {
+    EXPECT_EQ(detail::openeye_family("CIRCULAR"), "circular");
+    EXPECT_EQ(detail::openeye_family("Tree"), "tree");
+    EXPECT_EQ(detail::openeye_family("path"), "path");
+    EXPECT_EQ(detail::openeye_family("MACCS"), "maccs");
+    EXPECT_EQ(detail::openeye_family("lingo"), "");
+    EXPECT_EQ(detail::openeye_family("morgan"), "");
+    EXPECT_TRUE(detail::is_parameterized_openeye_family("circular"));
+    EXPECT_TRUE(detail::is_parameterized_openeye_family("tree"));
+    EXPECT_TRUE(detail::is_parameterized_openeye_family("path"));
+    EXPECT_FALSE(detail::is_parameterized_openeye_family("maccs"));
+    EXPECT_FALSE(detail::is_parameterized_openeye_family(""));
+}
+
+TEST_F(FingerprintComparisonTest, OpenEyeResolverFillsTheToolkitDefaults) {
+    for (const OpenEyeType& type : PARAMETERIZED_OPENEYE_TYPES) {
+        const FingerprintOptions resolved =
+            resolve_openeye_fingerprint_options(openeye_options(type.family));
+        const OEGraphSim::OEFPTypeParams defaults(OEGraphSim::OEGetFPType(type.code));
+        EXPECT_EQ(resolved.oe_numbits, static_cast<int>(defaults.GetNumBits())) << type.family;
+        EXPECT_EQ(resolved.oe_min_distance, static_cast<int>(defaults.GetMinDistance()))
+            << type.family;
+        EXPECT_EQ(resolved.oe_max_distance, static_cast<int>(defaults.GetMaxDistance()))
+            << type.family;
+        EXPECT_EQ(resolved.atom_type, OEGraphSim::OEGetFPAtomType(defaults.GetAtomTypes()))
+            << type.family;
+        EXPECT_EQ(resolved.bond_type, OEGraphSim::OEGetFPBondType(defaults.GetBondTypes()))
+            << type.family;
+    }
+}
+
+TEST_F(FingerprintComparisonTest, OpenEyeResolverKeepsExplicitValuesAndCanonicalisesMasks) {
+    FingerprintOptions opts = openeye_options("Circular");  // case-insensitive
+    opts.oe_numbits = 1024;
+    opts.oe_min_distance = 1;
+    opts.oe_max_distance = 3;
+    opts.atom_type = "DefaultTreeAtom";
+    opts.bond_type = "Order|Chiral";
+
+    const FingerprintOptions resolved = resolve_openeye_fingerprint_options(opts);
+    EXPECT_EQ(resolved.oe_numbits, 1024);
+    EXPECT_EQ(resolved.oe_min_distance, 1);
+    EXPECT_EQ(resolved.oe_max_distance, 3);
+    EXPECT_EQ(resolved.atom_type, "AtmNum|Arom|Chiral|FCharge|HvyDeg|Hyb");
+    EXPECT_EQ(resolved.bond_type, "Order|Chiral");
+}
+
+TEST_F(FingerprintComparisonTest, OpenEyeResolverLeavesOtherFamiliesUntouched) {
+    // maccs and the OEFP families read none of these fields, so the header's
+    // "an unused field is ignored" rule means the resolver must not judge them.
+    for (const char* family : {"maccs", "MACCS", "morgan", "atom_pair",
+                               "topological_torsions", "bogus"}) {
+        FingerprintOptions opts = openeye_options(family);
+        opts.oe_numbits = 0;
+        opts.oe_min_distance = -7;
+        opts.oe_max_distance = -9;
+        opts.atom_type = "junk";
+        opts.bond_type = "junk";
+
+        FingerprintOptions resolved;
+        ASSERT_NO_THROW(resolved = resolve_openeye_fingerprint_options(opts)) << family;
+        EXPECT_EQ(resolved.fp_type, family);
+        EXPECT_EQ(resolved.oe_numbits, 0) << family;
+        EXPECT_EQ(resolved.oe_min_distance, -7) << family;
+        EXPECT_EQ(resolved.oe_max_distance, -9) << family;
+        EXPECT_EQ(resolved.atom_type, "junk") << family;
+        EXPECT_EQ(resolved.bond_type, "junk") << family;
+    }
+}
+
+TEST_F(FingerprintComparisonTest, OpenEyeResolverRefusesInvalidValues) {
+    struct Case {
+        const char* label;
+        FingerprintOptions opts;
+        std::vector<std::string> needles;
+    };
+    auto circular_with = [](auto edit) {
+        FingerprintOptions opts = openeye_options("circular");
+        edit(opts);
+        return opts;
+    };
+    const std::vector<Case> cases{
+        {"zero numbits", circular_with([](FingerprintOptions& o) { o.oe_numbits = 0; }),
+         {"numbits", "got 0"}},
+        {"negative numbits", circular_with([](FingerprintOptions& o) { o.oe_numbits = -3; }),
+         {"numbits", "got -3"}},
+        {"negative min", circular_with([](FingerprintOptions& o) { o.oe_min_distance = -2; }),
+         {"min_distance", "got -2"}},
+        {"negative max", circular_with([](FingerprintOptions& o) { o.oe_max_distance = -5; }),
+         {"max_distance", "got -5"}},
+        {"min above max", circular_with([](FingerprintOptions& o) {
+             o.oe_min_distance = 4;
+             o.oe_max_distance = 2;
+         }),
+         {"min_distance (4)", "max_distance (2)"}},
+        {"unparseable atom type",
+         circular_with([](FingerprintOptions& o) { o.atom_type = "AtomicNumber"; }),
+         {"atom_type 'AtomicNumber'", "AtmNum|Arom|Chiral"}},
+        {"unparseable bond type",
+         circular_with([](FingerprintOptions& o) { o.bond_type = "Bogus"; }),
+         {"bond_type 'Bogus'", "Order|Chiral"}},
+    };
+
+    for (const Case& c : cases) {
+        const std::string message =
+            comparison_error_message([&] { resolve_openeye_fingerprint_options(c.opts); });
+        for (const std::string& needle : c.needles) {
+            EXPECT_NE(message.find(needle), std::string::npos) << c.label << ": " << message;
+        }
+    }
+}
+
+TEST_F(FingerprintComparisonTest, OpenEyeDefaultFingerprintsMatchOEMakeFP) {
+    for (const OpenEyeType& type : ALL_OPENEYE_TYPES) {
+        const FingerprintOptions resolved =
+            resolve_openeye_fingerprint_options(openeye_options(type.family));
+        for (size_t i = 0; i < mols_.size(); ++i) {
+            OEGraphSim::OEFingerPrint expected_fp;
+            ASSERT_TRUE(OEGraphSim::OEMakeFP(expected_fp, *mols_[i], type.code));
+            const OEFP::OEFP expected = OEFP::FromOEFingerPrint(expected_fp);
+
+            const OEFP::OEFP actual =
+                detail::make_openeye_fingerprint(*mols_[i], type.family, resolved);
+            EXPECT_EQ(actual.SizeBits(), expected.SizeBits()) << type.family << " mol " << i;
+            EXPECT_EQ(actual.Words(), expected.Words()) << type.family << " mol " << i;
+        }
+    }
+}
+
+TEST_F(FingerprintComparisonTest, OpenEyeExplicitParametersMatchOEGraphSim) {
+    const unsigned int atom_mask = OEGraphSim::OEGetFPAtomType("AtmNum|Arom");
+    const unsigned int bond_mask = OEGraphSim::OEGetFPBondType("Order");
+    for (const OpenEyeType& type : PARAMETERIZED_OPENEYE_TYPES) {
+        FingerprintOptions opts = openeye_options(type.family);
+        opts.oe_numbits = 1000;
+        opts.oe_min_distance = 1;
+        opts.oe_max_distance = 3;
+        opts.atom_type = "AtmNum|Arom";
+        opts.bond_type = "Order";
+        const FingerprintOptions resolved = resolve_openeye_fingerprint_options(opts);
+
+        for (size_t i = 0; i < mols_.size(); ++i) {
+            OEGraphSim::OEFingerPrint expected_fp;
+            bool made = false;
+            if (type.code == OEGraphSim::OEFPType::Circular) {
+                made = OEGraphSim::OEMakeCircularFP(expected_fp, *mols_[i], 1000, 1, 3,
+                                                    atom_mask, bond_mask);
+            } else if (type.code == OEGraphSim::OEFPType::Tree) {
+                made = OEGraphSim::OEMakeTreeFP(expected_fp, *mols_[i], 1000, 1, 3,
+                                                atom_mask, bond_mask);
+            } else {
+                made = OEGraphSim::OEMakePathFP(expected_fp, *mols_[i], 1000, 1, 3,
+                                                atom_mask, bond_mask);
+            }
+            ASSERT_TRUE(made) << type.family;
+            const OEFP::OEFP expected = OEFP::FromOEFingerPrint(expected_fp);
+
+            const OEFP::OEFP actual =
+                detail::make_openeye_fingerprint(*mols_[i], type.family, resolved);
+            EXPECT_EQ(actual.SizeBits(), 1000u) << type.family;
+            EXPECT_EQ(actual.Words(), expected.Words()) << type.family << " mol " << i;
+        }
+    }
+}
+
+TEST_F(FingerprintComparisonTest, OpenEyeValuesOEGraphSimWouldReplaceAreRefused) {
+    FingerprintOptions narrow = openeye_options("path");
+    narrow.oe_numbits = 8;
+    const FingerprintOptions narrow_resolved = resolve_openeye_fingerprint_options(narrow);
+    const std::string narrow_message = comparison_error_message(
+        [&] { detail::make_openeye_fingerprint(*mols_[0], "path", narrow_resolved); });
+    EXPECT_NE(narrow_message.find("numbits=4096"), std::string::npos) << narrow_message;
+    EXPECT_NE(narrow_message.find("requested 8"), std::string::npos) << narrow_message;
+
+    FingerprintOptions deep = openeye_options("circular");
+    deep.oe_max_distance = 11;
+    const FingerprintOptions deep_resolved = resolve_openeye_fingerprint_options(deep);
+    const std::string deep_message = comparison_error_message(
+        [&] { detail::make_openeye_fingerprint(*mols_[0], "circular", deep_resolved); });
+    EXPECT_NE(deep_message.find("max_distance=5"), std::string::npos) << deep_message;
+    EXPECT_NE(deep_message.find("requested 11"), std::string::npos) << deep_message;
+}
+
+TEST_F(FingerprintComparisonTest, OpenEyeGeneratorFailureIsReported) {
+    OEChem::OEGraphMol empty;
+    for (const OpenEyeType& type : ALL_OPENEYE_TYPES) {
+        const FingerprintOptions resolved =
+            resolve_openeye_fingerprint_options(openeye_options(type.family));
+        const std::string message = comparison_error_message(
+            [&] { detail::make_openeye_fingerprint(empty, type.family, resolved); });
+        EXPECT_NE(message.find("empty molecule"), std::string::npos)
+            << type.family << ": " << message;
+    }
+}
 
 TEST_F(FingerprintComparisonTest, ConstructAndSize) {
     FingerprintOptions opts;
