@@ -65,10 +65,11 @@ This file starts at 5.0.0; earlier releases are not recorded here.
   `OverflowError`.
 - `KMedoidsResult` refuses a str `converged` with `TypeError`, where any
   non-empty string, `"False"` included, was stored as `True`.
-  `LeidenResult.objective` and each of `MurckoResult.scaffolds` and
+  `LeidenResult.objective` and each entry of `MurckoResult.scaffolds` and
   `cluster_scaffolds` must be a str, where any value was converted with
   `str()` (`None` became `"None"`); a str subclass is stored as a plain
-  str.
+  str. A str, bytes or mapping given as either scaffold field raises
+  `TypeError` rather than being read as its characters or keys.
 - Results returned by oecluster's own functions are unchanged; only
   results built by hand see these refusals.
 

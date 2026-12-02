@@ -2642,6 +2642,7 @@ class LeidenResult(ClusteringResult):
         :raises TypeError: If ``iterations`` or ``k`` is not an integer,
             ``objective`` is not a str, or ``labels`` or ``clusters`` is
             refused as :class:`ClusteringResult` describes.
+        :raises ValueError: If a label does not fit a numpy ``intp``.
         """
         super().__init__(labels, clusters, native_owner=native_owner)
         self._quality = float(quality)
@@ -2707,6 +2708,7 @@ class MurckoResult(ClusteringResult):
             sequence of str (a bare str is refused rather than read as its
             characters), or ``labels`` or ``clusters`` is refused as
             :class:`ClusteringResult` describes.
+        :raises ValueError: If a label does not fit a numpy ``intp``.
         """
         super().__init__(labels, clusters, native_owner=native_owner)
         self._scaffolds = tuple(_result_strings(scaffolds, "scaffolds"))
