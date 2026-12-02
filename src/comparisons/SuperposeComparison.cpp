@@ -352,4 +352,8 @@ GateFacts SuperposeComparison::Facts() const {
     return facts;
 }
 
+bool SuperposeComparison::IsRepeatable() const {
+    return true;
+}
+
 }  // namespace OECluster

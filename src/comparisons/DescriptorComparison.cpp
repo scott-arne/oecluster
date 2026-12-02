@@ -603,6 +603,10 @@ GateFacts DescriptorComparison::Facts() const {
     return facts;
 }
 
+bool DescriptorComparison::IsRepeatable() const {
+    return true;
+}
+
 bool DescriptorComparison::RunsOpenEyeCode() const {
     return false;
 }

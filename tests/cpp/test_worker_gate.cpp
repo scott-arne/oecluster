@@ -79,6 +79,7 @@ public:
 
     size_t Size() const override { return n_; }
     std::string ComparisonName() const override { return "overlap"; }
+    bool IsRepeatable() const override { return true; }
     int Peak() const { return overlap_->peak.load(); }
 
 private:

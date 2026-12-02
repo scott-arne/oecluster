@@ -205,6 +205,12 @@ public:
     size_t Size() const override;
     std::string ComparisonName() const override;
     GateFacts Facts() const override;
+    /// Stated rather than inherited, because ROCS is the one comparison here
+    /// left uncertified on purpose. Its scores no longer depend on clone
+    /// history (ComparisonRepeatabilityTest.ROCSScoresDoNotDependOnCloneHistory),
+    /// but the whole-graph half of the evidence has never been gathered, and
+    /// DiversityValidation.h's refuse_unrepeatable() records why that stands.
+    bool IsRepeatable() const override { return false; }
 
 protected:
     /// Score both orientations of {i, j} on overlays built for the purpose and

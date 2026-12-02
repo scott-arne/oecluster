@@ -22,6 +22,30 @@ This file starts at 5.0.0; earlier releases are not recorded here.
   above the floor, a given budget leaves the swap loop `n_clusters` passes
   more than before. The C++ `k_medoids_cluster` comparison overload changes
   the same way.
+- **The comparison-built clustering paths check that a comparison declares
+  repeatable scoring, instead of matching its name against `"rocs"`.**
+  Butina, DBSCAN, sphere exclusion's neighbor order, single-linkage
+  `agglomerative`, `hdbscan` and `k_medoids` read a pair more than once, or in
+  an order unlike a matrix fill, so their results are exact only when
+  `Compare(i, j)` returns the same bits on every call and every clone. They
+  used to refuse ROCS by name and accept anything else, so a custom C++
+  comparison whose scores depend on clone history was clustered without
+  complaint, giving a result that depends on the thread schedule. The new
+  `PairwiseComparison::IsRepeatable()` carries the declaration, and the
+  built-in fingerprint, descriptor, RMSD, MCS and Superpose comparisons
+  declare it, each certified by an existing repeatability test; ROCS still
+  does not, and its refusal and message are unchanged. A comparison that does
+  not declare it is refused with `ComparisonError` naming the comparison,
+  before any pair is scored. In Python, a prebuilt comparison is checked
+  with `IsRepeatable()`, and the refusal is still a `ValueError`.
+
+### Changed
+
+- **A custom C++ comparison must override `IsRepeatable()` to return `true`
+  to be clustered on those six paths.** The default is `false`, because a
+  comparison that breaks the contract does not fail loudly. Return `true`
+  only for scores that do not depend on what the clone scored before; the
+  matrix paths and `pdist()` are unaffected.
 
 ## [5.29.0] - 2026-10-28
 

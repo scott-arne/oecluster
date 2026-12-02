@@ -143,6 +143,9 @@ public:
     }
     size_t Size() const override { return n_; }
     std::string ComparisonName() const override { return "pair-counting"; }
+    // A fixed table, read the same way on every call and every clone: what
+    // the comparison-built clustering paths require before they score.
+    bool IsRepeatable() const override { return true; }
 
     // Evaluations of each pair, in condensed order.
     std::vector<size_t> Counts() const {
@@ -314,6 +317,9 @@ public:
         return std::make_unique<NamedRocsComparison>(*this);
     }
     std::string ComparisonName() const override { return "rocs"; }
+    // Undeclared, as ROCSComparison is, so the refusals see what they see
+    // for the real thing.
+    bool IsRepeatable() const override { return false; }
 };
 
 // Small molecules whose fingerprint distances tie often.

@@ -659,7 +659,8 @@ TEST(KMedoidsStreamingTest, RefusesAnUnrepeatableComparison) {
     KMedoidsOptions options;
     options.n_clusters = 2;
     EXPECT_THROW(k_medoids_cluster(rocs, options), ComparisonError);
-    // Refused on its declared name, before any pair is scored.
+    // Refused on its missing IsRepeatable() declaration, before any pair is
+    // scored.
     EXPECT_EQ(rocs.Total(), 0u);
 }
 

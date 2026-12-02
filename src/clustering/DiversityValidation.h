@@ -59,14 +59,19 @@ inline void validate_comparison_facts(const PairwiseComparison& comparison,
     }
 }
 
-// ROCS is refused by name on every comparison-built clustering path, the
-// remedy the D4a design gives for a family that is not known to satisfy the
-// repeatability precondition.
+// Every comparison-built clustering path that reads a pair more than once, or
+// in an order unlike a matrix fill, refuses a comparison that does not declare
+// PairwiseComparison::IsRepeatable(). The precondition is a declaration rather
+// than a name list because a custom C++ comparison is as able to break it as a
+// built-in, and the default is a refusal because breaking it does not fail
+// loudly: the run returns a plausible clustering that depends on the thread
+// schedule. Every built-in comparison declares it except ROCS.
 //
-// The original evidence for that refusal no longer holds and the comment is
-// updated rather than the behaviour. ROCS used to reuse one OEOverlay per
-// clone, so a clone's score for a pair depended on what that clone had scored
-// before; since every search builds its own overlay, it does not.
+// ROCS keeps its own wording because it is the one refusal made on purpose
+// against a comparison that may well be repeatable. The original evidence
+// against it no longer holds: ROCS used to reuse one OEOverlay per clone, so a
+// clone's score for a pair depended on what that clone had scored before;
+// since every search builds its own overlay, it does not.
 // test_comparison_repeatability.cpp measures that directly
 // (ROCSScoresDoNotDependOnCloneHistory) across three fixtures and all four
 // score types.
@@ -94,12 +99,21 @@ inline void refuse_unrepeatable(const PairwiseComparison& comparison,
                                 const std::string& caller,
                                 const std::string& action,
                                 const std::string& consequence) {
-    if (comparison.ComparisonName() == "rocs") {
+    if (comparison.IsRepeatable()) {
+        return;
+    }
+    const std::string name = comparison.ComparisonName();
+    if (name == "rocs") {
         throw ComparisonError(
             caller + " cannot " + action + " from a ROCS comparison: "
             "ROCS is not certified for the repeated scoring these paths do, so " +
             consequence + "; cluster a matrix from pdist() instead");
     }
+    throw ComparisonError(
+        caller + " cannot " + action + " from the '" + name +
+        "' comparison: it does not declare repeatable scoring "
+        "(PairwiseComparison::IsRepeatable()), so " + consequence +
+        "; cluster a matrix from pdist() instead");
 }
 
 inline void validate_item_count(size_t n, const std::string& caller) {

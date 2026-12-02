@@ -98,8 +98,9 @@ HDBSCANResult hdbscan_cluster(const StorageBackend& storage, const HDBSCANOption
  * :returns: Labels, clusters, and probabilities.
  * :raises std::invalid_argument: As the storage overload, for the options and
  *     the min_samples bound, and if a distance divided by alpha is not finite.
- * :raises ComparisonError: If the comparison is ROCS, reports similarities, a
- *     non-zero self-distance, or missing='propagate'.
+ * :raises ComparisonError: If the comparison does not declare
+ *     PairwiseComparison::IsRepeatable(), as ROCS does not, or reports
+ *     similarities, a non-zero self-distance, or missing='propagate'.
  * :raises std::runtime_error: If a distance is non-finite or negative, naming the pair.
  * :raises std::length_error: If the core-distance heaps' size overflows a size_t.
  */

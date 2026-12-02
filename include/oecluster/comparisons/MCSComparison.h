@@ -228,6 +228,10 @@ public:
     size_t Size() const override;
     std::string ComparisonName() const override;
     GateFacts Facts() const override;
+    /// Certified by ComparisonRepeatabilityTest.MCS: a score does not depend on
+    /// what the clone scored before, so the comparison-built clustering paths
+    /// accept it.
+    bool IsRepeatable() const override;
 
 private:
 #ifndef SWIG

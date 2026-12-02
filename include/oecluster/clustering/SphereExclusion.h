@@ -138,8 +138,8 @@ SphereExclusionResult sphere_exclusion(const StorageBackend& storage,
  *     other than max_graph_bytes, or a non-zero max_graph_bytes with an
  *     order other than SphereOrder::Neighbors.
  * :raises ComparisonError: If the comparison's facts rule out ranking its
- *     distances; or, under SphereOrder::Neighbors, if it is a ROCS
- *     comparison, which is not certified for the repeated scoring this does.
+ *     distances; or, under SphereOrder::Neighbors, if it does not declare
+ *     PairwiseComparison::IsRepeatable(), as ROCS does not.
  * :raises std::runtime_error: If a comparison returns NaN or infinity.
  * :raises std::length_error: If the threshold graph would exceed its limit.
  * :raises std::logic_error: If the graph's two passes disagree on a row's

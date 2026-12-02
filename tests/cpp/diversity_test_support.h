@@ -147,6 +147,9 @@ public:
 
     size_t Size() const override { return n_; }
     std::string ComparisonName() const override { return "table"; }
+    // A fixed table, read the same way on every call and every clone: what
+    // the comparison-built clustering paths require before they score.
+    bool IsRepeatable() const override { return true; }
 
     size_t NumClones() const { return clones_->load(); }
 
@@ -181,6 +184,8 @@ public:
 
     size_t Size() const override { return n_; }
     std::string ComparisonName() const override { return "counting"; }
+    // Zero for every pair, whatever came before.
+    bool IsRepeatable() const override { return true; }
 
     size_t Count() const { return count_->load(); }
 
@@ -259,6 +264,8 @@ public:
 
     size_t Size() const override { return n_; }
     std::string ComparisonName() const override { return "isolation"; }
+    // The spin changes when a call returns, never what it returns.
+    bool IsRepeatable() const override { return true; }
 
     size_t Violations() const { return shared_state_->violations.load(); }
     bool OverlapObserved() const { return shared_state_->overlap_observed.load(); }

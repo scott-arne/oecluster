@@ -2966,35 +2966,47 @@ _KMEDOIDS_BUDGET_REFUSAL = "over the max_comparisons limit of"
 
 def _refuse_unrepeatable(items, comparison, caller, reason=_THRESHOLD_GRAPH_REASON):
     """
-    Refuse ROCS ahead of dispatch on a path that clusters from a comparison.
+    Refuse an unrepeatable comparison ahead of dispatch on a comparison path.
 
-    ROCS is refused on every path that clusters a pair in more than one pass,
-    or in an order unlike a matrix fill, because it is not certified for that
-    kind of repeated scoring; the native entry points refuse it too. The
-    refusal used to rest on a measured fact -- one overlay was reused per
-    clone, so a score depended on what the clone had scored before -- which
-    stopped being true when every search began building its own overlay. What
-    is still missing is the whole-graph half of the evidence, which cannot be
-    gathered while these refusals stand. Checked here first because a ROCS
-    build overlays every molecule onto itself before the native refusal could
-    run.
+    The paths that cluster a pair in more than one pass, or in an order unlike
+    a matrix fill, need ``Compare`` to return the same value for a pair on
+    every call, and the native entry points refuse a comparison that does not
+    declare that through ``IsRepeatable()``. A prebuilt comparison is asked
+    directly. A named one can only be a built-in, and of those only ROCS
+    declares nothing, so the name is checked instead: a ROCS build overlays
+    every molecule onto itself before the native refusal could run.
+
+    ROCS is not certified for that kind of repeated scoring. The refusal used
+    to rest on a measured fact -- one overlay was reused per clone, so a score
+    depended on what the clone had scored before -- which stopped being true
+    when every search began building its own overlay. What is still missing
+    is the whole-graph half of the evidence, which cannot be gathered while
+    these refusals stand.
 
     :param items: The resolved input.
     :param comparison: Comparison name, for the named path.
     :param caller: Entry point name for the messages.
-    :param reason: Why the path needs repeatable scores, completing
-        "ROCS is not certified for the repeated scoring these paths do, and ...".
-    :raises ValueError: If the input is a ROCS comparison, named or prebuilt.
+    :param reason: Why the path needs repeatable scores, completing the
+        refusal's "..., and ..." clause.
+    :raises ValueError: If the input is a ROCS comparison, named or prebuilt,
+        or a prebuilt comparison that does not declare repeatable scoring.
     """
-    named = isinstance(comparison, str) and comparison.lower() == "rocs"
-    prebuilt = (isinstance(items, _oecluster.PairwiseComparison)
-                and items.ComparisonName() == "rocs")
-    if named or prebuilt:
+    named_rocs = isinstance(comparison, str) and comparison.lower() == "rocs"
+    prebuilt = isinstance(items, _oecluster.PairwiseComparison)
+    if prebuilt and items.IsRepeatable():
+        return
+    if named_rocs or (prebuilt and items.ComparisonName() == "rocs"):
         raise ValueError(
             f"{caller}() cannot cluster a ROCS comparison without a matrix: "
             f"ROCS is not certified for the repeated scoring these paths do, "
             f"and {reason}. Compute the matrix with pdist(items, 'rocs') and "
             "pass that instead")
+    if prebuilt:
+        raise ValueError(
+            f"{caller}() cannot cluster the {items.ComparisonName()!r} "
+            "comparison without a matrix: it does not declare repeatable "
+            f"scoring, and {reason}. Compute the matrix with pdist() and pass "
+            "that instead")
 
 
 def _streaming_target(items, comparison, kwargs, caller, allow_nonmetric, *,

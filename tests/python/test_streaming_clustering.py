@@ -249,6 +249,34 @@ def test_rocs_is_refused_before_it_is_built():
         assert len(function(matrix, 0.5, allow_nonmetric=True).labels) == 3
 
 
+def test_the_prebuilt_check_reads_the_declaration_not_the_name():
+    # The prebuilt form is refused on IsRepeatable(), which every built-in
+    # declares except ROCS; the name check is left to the named form, where
+    # nothing has been built to ask.
+    pytest.importorskip("openeye.oeomega")
+    from openeye import oeomega
+
+    assert oecluster.FingerprintComparison(_mols(FP_SMILES[:4])).IsRepeatable()
+    omega = oeomega.OEOmega()
+    omega.SetMaxConfs(1)
+    omega.SetStrictStereo(False)
+    mols = []
+    for smi in ("c1ccccc1", "Cc1ccccc1", "c1ccc(O)cc1"):
+        mol = oechem.OEMol()
+        oechem.OESmilesToMol(mol, smi)
+        assert omega(mol)
+        mols.append(mol)
+    prebuilt = oecluster.ROCSComparison(mols)
+    assert prebuilt.IsRepeatable() is False
+    for call in (lambda: oecluster.k_medoids(prebuilt, n_clusters=2),
+                 lambda: oecluster.sphere_exclusion(prebuilt, 0.5,
+                                                    order="neighbors")):
+        with pytest.raises(ValueError,
+                           match="cannot cluster a ROCS comparison without "
+                                 "a matrix"):
+            call()
+
+
 def test_a_named_rocs_comparison_is_refused_before_any_item_is_read():
     # Not molecules at all: had dispatch run first, normalizing these for
     # ROCS would fail with an unrelated error, so only a refusal that
