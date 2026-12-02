@@ -160,7 +160,18 @@ Raised by the C++ constructor (or `resolve_openeye_fingerprint_options`) as
   value other than -1 in any `oe_*` field.
 - With `circular`, `tree` or `path` only: a resolved `oe_min_distance`
   greater than the resolved `oe_max_distance`.
-- An OEGraphSim generator returning false, naming the molecule index.
+- An OEGraphSim generator returning false, naming the molecule index. All
+  four generators return false for an empty molecule, so an input with an
+  empty molecule is refused for the OpenEye families.
+- A width, range or mask that OEGraphSim replaced with a value of its own.
+  OEGraphSim does this silently apart from a stderr warning: a width below 16
+  or above 65535 becomes 4096, a circular radius above 10 becomes the default,
+  and so on, with limits that differ by type. After generating,
+  `make_openeye_fingerprint` reads the parameters the fingerprint was built
+  with (`OEFPTypeParams` of its type) and raises if any differs from the
+  resolved request, naming the option (`numbits`, `min_distance`,
+  `max_distance`, `atom_type`, `bond_type`), the requested value and the value
+  OpenEye used.
 
 Advisory rules, applied after construction by
 `reject_inapplicable_fingerprint_kwargs` (Python, `TypeError`) and
@@ -206,6 +217,10 @@ C++ (`tests/cpp/test_fingerprint_comparison.cpp`), for each OpenEye family:
   `maccs` and the OEFP families.
 - A `maccs` comparison built with `oe_numbits = 0` and an unparseable
   `atom_type` succeeds, because MACCS reads neither field.
+- A `path` request with `oe_numbits = 8` and a `circular` request with
+  `oe_max_distance = 11` are refused, naming the option and both values.
+- An input containing an empty molecule is refused for each OpenEye family,
+  naming that molecule's index.
 - `LegacyOpenEyeTypesStillNameTheReplacements` is narrowed to `lingo`.
 
 Python (`tests/python/test_pdist.py`, `tests/python/test_comparison_registry.py`):
@@ -217,7 +232,8 @@ Python (`tests/python/test_pdist.py`, `tests/python/test_comparison_registry.py`
   built with.
 - Every new advisory rule, including the `use_chirality` refusal.
 
-CLI (`tests/python/test_cli.py`):
+CLI (the CMake scripts under `tests/cli/`, run by `ctest -R oepdist_fp`;
+`tests/python/test_cli.py` covers the `oecluster` command, not `oepdist`):
 
 - `oepdist fp --fp-type circular` runs end to end; `--atom-type` changes the
   result.
@@ -267,6 +283,13 @@ CLI (`tests/python/test_cli.py`):
   long names.
 - **`use_chirality` refused with OpenEye families.** It would be silently
   ignored there, which the explicitness rules exist to prevent.
+- **Refuse values OEGraphSim would replace, checked after generation.**
+  Found while planning (2026-12-02): OEGraphSim substitutes its own width or
+  range for an out-of-range request and only warns, so the fingerprint and
+  the sidecar would disagree. Comparing the generated fingerprint's own
+  parameters with the request catches every case without copying OpenEye's
+  per-type limits into oecluster. Rejected: hard-coding the limits (they
+  differ by type and toolkit version).
 - **Sidecar records resolved OpenEye values; Python metadata unchanged.** The
   sidecar already records fingerprint options and would otherwise show
   2048/1/30 for a 4096-bit circular run. Python metadata has never recorded
