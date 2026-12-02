@@ -18,6 +18,7 @@
 #include "IndexRange.h"
 #include "KernelOptions.h"
 #include "MetricTable.h"
+#include "OpenEyeFingerprint.h"
 
 namespace OECluster {
 
@@ -121,7 +122,13 @@ static void validate_molecule(const OEChem::OEMolBase* mol, size_t index) {
     }
 }
 
-/// Fold user-facing family spellings onto the three OEFP generators.
+/// Every family name the constructor accepts, for the refusal messages.
+static const char* const SUPPORTED_FAMILIES =
+    "'morgan', 'atom_pair', 'topological_atom_pair', 'topological_torsions', "
+    "'circular', 'tree', 'path', 'maccs'";
+
+/// Fold user-facing family spellings onto the three OEFP generators and the
+/// four OEGraphSim types.
 static std::string normalize_family(const std::string& fp_type) {
     const std::string lower = to_lower(fp_type);
     if (lower == "morgan") {
@@ -135,20 +142,24 @@ static std::string normalize_family(const std::string& fp_type) {
     if (lower == "topological_torsions" || lower == "topological_torsion") {
         return "topological_torsions";
     }
+    const std::string openeye = detail::openeye_family(fp_type);
+    if (!openeye.empty()) {
+        return openeye;
+    }
     if (lower == "distance_atom_pair") {
         throw ComparisonError(
             "Fingerprint type 'distance_atom_pair' is not implemented by OEFP 0.3.0; "
             "use 'atom_pair' for the topological (2D) model");
     }
-    if (lower == "circular" || lower == "tree" || lower == "path" || lower == "maccs" ||
-        lower == "lingo") {
+    if (lower == "lingo") {
         throw ComparisonError("OpenEye fingerprint type '" + fp_type +
-                              "' is no longer supported; use one of 'morgan', 'atom_pair', "
-                              "'topological_atom_pair', 'topological_torsions'");
+                              "' is not supported: its width varies from molecule to molecule, "
+                              "so it is not a fixed-width bit vector, and only OEGraphSim's own "
+                              "Tanimoto scores it correctly. Supported types are " +
+                              SUPPORTED_FAMILIES);
     }
     throw ComparisonError("Unknown OEFP fingerprint type: " + fp_type +
-                          ". Supported types are 'morgan', 'atom_pair', "
-                          "'topological_atom_pair', 'topological_torsions'");
+                          ". Supported types are " + SUPPORTED_FAMILIES);
 }
 
 static std::string normalize_storage(const std::string& storage) {
@@ -215,9 +226,22 @@ static std::vector<OEFP::OEFP> make_binary_fingerprints(
             validate_molecule(mols[i], i);
             fingerprints.push_back(generator.Fingerprint(*mols[i]));
         }
+    } else if (!detail::openeye_family(family).empty()) {
+        // opts has been through resolve_openeye_fingerprint_options.
+        for (size_t i = 0; i < mols.size(); ++i) {
+            validate_molecule(mols[i], i);
+            try {
+                fingerprints.push_back(detail::make_openeye_fingerprint(*mols[i], family, opts));
+            } catch (const ComparisonError& error) {
+                throw ComparisonError("Failed to generate the OpenEye '" + family +
+                                      "' fingerprint for molecule " + std::to_string(i) + ": " +
+                                      error.what());
+            }
+        }
     } else {
-        // normalize_family returns exactly three values, so this is the
-        // topological torsions case. Any new caller must normalize first.
+        // normalize_family returns three OEFP families and four OpenEye types,
+        // and the OpenEye types are handled above, so this is the topological
+        // torsions case. Any new caller must normalize first.
         OEFP::TopologicalTorsionsGenerator generator(
             torsions_options(opts, /*counted=*/false));
         for (size_t i = 0; i < mols.size(); ++i) {
@@ -300,6 +324,15 @@ FingerprintComparison::FingerprintComparison(const std::vector<OEChem::OEMolBase
     const std::string family = normalize_family(opts.fp_type);
     const std::string storage = normalize_storage(opts.storage);
 
+    // OEGraphSim produces only binary bit vectors. This runs before the
+    // counted-storage metric rule below, whose remedy (a numeric metric) cannot
+    // help an OpenEye type.
+    if (!detail::openeye_family(family).empty() && storage != "binary") {
+        throw ComparisonError("Fingerprint type '" + family +
+                              "' supports only storage='binary': OpenEye fingerprints are binary "
+                              "bit vectors. Use storage='binary'");
+    }
+
     // An unsupported cell cannot be fixed by changing the metric, so this guard
     // must run before the metric rule.
     if (storage == "sparse_count" && family == "topological_torsions") {
@@ -319,8 +352,12 @@ FingerprintComparison::FingerprintComparison(const std::vector<OEChem::OEMolBase
                               "'bray_curtis'");
     }
 
+    // A no-op for every family but circular, tree and path. oepdist calls the
+    // same resolver for its sidecar, so the two cannot disagree.
+    const FingerprintOptions resolved = resolve_openeye_fingerprint_options(opts);
+
     try {
-        impl->holder = make_holder(mols, opts, family, storage);
+        impl->holder = make_holder(mols, resolved, family, storage);
     } catch (const ComparisonError&) {
         throw;
     } catch (const std::exception& exc) {

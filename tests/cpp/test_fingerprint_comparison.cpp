@@ -397,16 +397,6 @@ TEST_F(FingerprintComparisonTest, DiceMetric) {
     EXPECT_LE(d, 1.0);
 }
 
-TEST_F(FingerprintComparisonTest, RemovedOpenEyeFingerprintTypesThrow) {
-    FingerprintOptions opts;
-
-    for (const auto* fp_type : {"circular", "tree", "path", "maccs", "lingo"}) {
-        opts.fp_type = fp_type;
-        EXPECT_THROW(FingerprintComparison(mols_, opts), ComparisonError)
-            << "fp_type=" << fp_type;
-    }
-}
-
 TEST_F(FingerprintComparisonTest, EuclideanMetric) {
     FingerprintOptions opts;
     opts.metric = "euclidean";
@@ -725,25 +715,18 @@ TEST_F(FingerprintComparisonTest, DistanceAtomPairIsRejectedAsUnimplemented) {
     }
 }
 
-TEST_F(FingerprintComparisonTest, LegacyOpenEyeTypesStillNameTheReplacements) {
-    for (const char* legacy : {"circular", "tree", "path", "maccs", "lingo"}) {
+TEST_F(FingerprintComparisonTest, LingoIsRefusedAsNotFixedWidth) {
+    for (const char* spelling : {"lingo", "LINGO"}) {
         FingerprintOptions opts;
-        opts.fp_type = legacy;
-        try {
-            FingerprintComparison comparison(mols_, opts);
-            FAIL() << "expected ComparisonError for " << legacy;
-        } catch (const ComparisonError& error) {
-            const std::string message(error.what());
-            EXPECT_NE(message.find(legacy), std::string::npos) << message;
-            EXPECT_NE(message.find("no longer supported"), std::string::npos)
-                << message;
-            // The point of the branch: every current family is offered.
-            for (const char* replacement : {"'morgan'", "'atom_pair'",
-                                            "'topological_atom_pair'",
-                                            "'topological_torsions'"}) {
-                EXPECT_NE(message.find(replacement), std::string::npos)
-                    << legacy << ": " << message;
-            }
+        opts.fp_type = spelling;
+        const std::string message =
+            comparison_error_message([&] { FingerprintComparison comparison(mols_, opts); });
+        EXPECT_NE(message.find(spelling), std::string::npos) << message;
+        EXPECT_NE(message.find("is not a fixed-width bit vector"), std::string::npos) << message;
+        for (const char* supported : {"'morgan'", "'atom_pair'", "'topological_atom_pair'",
+                                      "'topological_torsions'", "'circular'", "'tree'",
+                                      "'path'", "'maccs'"}) {
+            EXPECT_NE(message.find(supported), std::string::npos) << message;
         }
     }
 }
@@ -786,7 +769,8 @@ TEST_F(FingerprintComparisonTest, UnknownFamilyErrorNamesTheSupportedTypes) {
         EXPECT_NE(message.find("ecfp4"), std::string::npos) << message;
         for (const char* supported : {"'morgan'", "'atom_pair'",
                                       "'topological_atom_pair'",
-                                      "'topological_torsions'"}) {
+                                      "'topological_torsions'", "'circular'", "'tree'",
+                                      "'path'", "'maccs'"}) {
             EXPECT_NE(message.find(supported), std::string::npos) << message;
         }
     }
@@ -965,5 +949,159 @@ TEST_F(FingerprintComparisonTest, UnsupportedCellIsNamedBeforeTheMetricRule) {
         EXPECT_NE(message.find("does not support"), std::string::npos) << message;
         EXPECT_NE(message.find("sparse_count"), std::string::npos) << message;
         EXPECT_EQ(message.find("bit-set metric"), std::string::npos) << message;
+    }
+}
+
+TEST_F(FingerprintComparisonTest, OpenEyeTypesScoreLikeOETanimoto) {
+    for (const OpenEyeType& type : ALL_OPENEYE_TYPES) {
+        std::vector<OEGraphSim::OEFingerPrint> fps(mols_.size());
+        for (size_t i = 0; i < mols_.size(); ++i) {
+            ASSERT_TRUE(OEGraphSim::OEMakeFP(fps[i], *mols_[i], type.code)) << type.family;
+        }
+
+        FingerprintComparison distance(mols_, openeye_options(type.family));
+        FingerprintOptions similarity_opts = openeye_options(type.family);
+        similarity_opts.similarity = true;
+        FingerprintComparison similarity(mols_, similarity_opts);
+
+        for (size_t i = 0; i < mols_.size(); ++i) {
+            for (size_t j = i + 1; j < mols_.size(); ++j) {
+                // OETanimoto returns float, so 1e-7 is the agreement oefp's own
+                // interop test pins.
+                const double tanimoto = OEGraphSim::OETanimoto(fps[i], fps[j]);
+                EXPECT_NEAR(distance.Compare(i, j), 1.0 - tanimoto, 1e-7)
+                    << type.family << " " << i << "," << j;
+                EXPECT_NEAR(similarity.Compare(i, j), tanimoto, 1e-7)
+                    << type.family << " " << i << "," << j;
+            }
+        }
+    }
+}
+
+TEST_F(FingerprintComparisonTest, OpenEyeSpellingsAreCaseInsensitive) {
+    const std::vector<std::pair<std::string, std::string>> spellings{
+        {"CIRCULAR", "circular"}, {"Tree", "tree"}, {"PATH", "path"}, {"Maccs", "maccs"}};
+    for (const auto& [alternate, canonical] : spellings) {
+        FingerprintComparison a(mols_, openeye_options(alternate.c_str()));
+        FingerprintComparison b(mols_, openeye_options(canonical.c_str()));
+        EXPECT_DOUBLE_EQ(a.Compare(0, 1), b.Compare(0, 1)) << alternate;
+        EXPECT_DOUBLE_EQ(a.Compare(1, 2), b.Compare(1, 2)) << alternate;
+    }
+}
+
+TEST_F(FingerprintComparisonTest, OpenEyeTypesPDistAndCDistAgreeWithCompare) {
+    // Also validates the spec's assumption that every fingerprint of one type
+    // carries the same FingerprintSpec, which OEFPBatch::FromFingerprints needs,
+    // including MACCS's 166-bit width.
+    for (const OpenEyeType& type : ALL_OPENEYE_TYPES) {
+        FingerprintComparison comparison(mols_, openeye_options(type.family));
+
+        DenseStorage storage_backend(comparison.Size());
+        PDistOptions pdist_opts;
+        pdist_opts.num_threads = 1;
+        ASSERT_TRUE(comparison.TryPDist(storage_backend, pdist_opts)) << type.family;
+        for (size_t i = 0; i < mols_.size(); ++i) {
+            for (size_t j = i + 1; j < mols_.size(); ++j) {
+                EXPECT_NEAR(storage_backend.Get(i, j), comparison.Compare(i, j), 1e-12)
+                    << type.family << " " << i << "," << j;
+            }
+        }
+
+        std::vector<double> output(1 * 2, -1.0);
+        CDistOptions cdist_opts;
+        cdist_opts.num_threads = 1;
+        ASSERT_TRUE(comparison.TryCDist(1, output.data(), cdist_opts)) << type.family;
+        EXPECT_NEAR(output[0], comparison.Compare(0, 1), 1e-12) << type.family;
+        EXPECT_NEAR(output[1], comparison.Compare(0, 2), 1e-12) << type.family;
+    }
+}
+
+TEST_F(FingerprintComparisonTest, OpenEyeTypesRequireBinaryStorage) {
+    // The default metric is tanimoto, a bit-set metric, so for the counted
+    // storages this also pins that the storage refusal speaks before the
+    // counted-storage metric rule: no metric change can help here.
+    for (const OpenEyeType& type : ALL_OPENEYE_TYPES) {
+        for (const char* storage : {"count", "sparse", "sparse_count"}) {
+            FingerprintOptions opts = openeye_options(type.family);
+            opts.storage = storage;
+            const std::string message =
+                comparison_error_message([&] { FingerprintComparison comparison(mols_, opts); });
+            EXPECT_NE(message.find("storage='binary'"), std::string::npos)
+                << type.family << "/" << storage << ": " << message;
+            EXPECT_NE(message.find(type.family), std::string::npos) << message;
+        }
+    }
+}
+
+TEST_F(FingerprintComparisonTest, MaccsIgnoresTheOpenEyeFields) {
+    FingerprintOptions junk = openeye_options("maccs");
+    junk.oe_numbits = 0;
+    junk.oe_min_distance = -7;
+    junk.atom_type = "junk";
+    junk.bond_type = "junk";
+
+    FingerprintComparison with_junk(mols_, junk);
+    FingerprintComparison plain(mols_, openeye_options("maccs"));
+    EXPECT_DOUBLE_EQ(with_junk.Compare(0, 1), plain.Compare(0, 1));
+    EXPECT_DOUBLE_EQ(with_junk.Compare(1, 2), plain.Compare(1, 2));
+}
+
+TEST_F(FingerprintComparisonTest, OpenEyeTypesRefuseAnEmptyMoleculeByIndex) {
+    OEChem::OEGraphMol empty;
+    // Same explicit cast as the fixture: OEGraphMol* does not convert implicitly.
+    std::vector<OEChem::OEMolBase*> mols{mols_[0], &static_cast<OEChem::OEMolBase&>(empty),
+                                         mols_[2]};
+    for (const OpenEyeType& type : ALL_OPENEYE_TYPES) {
+        const std::string message = comparison_error_message(
+            [&] { FingerprintComparison comparison(mols, openeye_options(type.family)); });
+        EXPECT_NE(message.find("molecule 1"), std::string::npos)
+            << type.family << ": " << message;
+        EXPECT_NE(message.find("empty molecule"), std::string::npos)
+            << type.family << ": " << message;
+    }
+}
+
+TEST_F(FingerprintComparisonTest, OpenEyeConstructorRefusesAValueOEGraphSimWouldReplace) {
+    FingerprintOptions opts = openeye_options("path");
+    opts.oe_numbits = 8;
+    const std::string message =
+        comparison_error_message([&] { FingerprintComparison comparison(mols_, opts); });
+    EXPECT_NE(message.find("numbits=4096"), std::string::npos) << message;
+    EXPECT_NE(message.find("requested 8"), std::string::npos) << message;
+}
+
+TEST_F(FingerprintComparisonTest, OpenEyeConstructorRunsTheResolverChecks) {
+    // Every resolver refusal must reach the constructor's caller, for each
+    // parameterised type, not only a direct resolver call.
+    struct Case {
+        const char* label;
+        void (*edit)(FingerprintOptions&);
+        const char* needle;
+    };
+    const Case cases[] = {
+        {"zero numbits", [](FingerprintOptions& o) { o.oe_numbits = 0; }, "got 0"},
+        {"negative numbits", [](FingerprintOptions& o) { o.oe_numbits = -3; }, "got -3"},
+        {"negative min", [](FingerprintOptions& o) { o.oe_min_distance = -2; }, "got -2"},
+        {"negative max", [](FingerprintOptions& o) { o.oe_max_distance = -5; }, "got -5"},
+        {"min above max",
+         [](FingerprintOptions& o) {
+             o.oe_min_distance = 4;
+             o.oe_max_distance = 2;
+         },
+         "min_distance (4) is greater than max_distance (2)"},
+        {"unparseable atom type", [](FingerprintOptions& o) { o.atom_type = "AtomicNumber"; },
+         "atom_type 'AtomicNumber'"},
+        {"unparseable bond type", [](FingerprintOptions& o) { o.bond_type = "Bogus"; },
+         "bond_type 'Bogus'"},
+    };
+    for (const OpenEyeType& type : PARAMETERIZED_OPENEYE_TYPES) {
+        for (const Case& c : cases) {
+            FingerprintOptions opts = openeye_options(type.family);
+            c.edit(opts);
+            const std::string message =
+                comparison_error_message([&] { FingerprintComparison comparison(mols_, opts); });
+            EXPECT_NE(message.find(c.needle), std::string::npos)
+                << type.family << " " << c.label << ": " << message;
+        }
     }
 }
