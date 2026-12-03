@@ -29,8 +29,8 @@ from typing import Any, ClassVar, NamedTuple
 
 import numpy as np
 
-__version__ = "5.29.0"
-__version_info__ = (5, 29, 0)
+__version__ = "5.30.0"
+__version_info__ = (5, 30, 0)
 
 
 _OPENEYE_COMPAT_PRELOAD_PATHS: list[str] = []
@@ -2124,11 +2124,48 @@ def _result_pairs(values, field):
     return tuple(pairs)
 
 
+def _result_str(value, field):
+    """
+    Require a result constructor's string field to be a str.
+
+    :param value: The caller's value.
+    :param field: Field name, for the message.
+    :returns: ``value`` as an exact str.
+    :raises TypeError: If ``value`` is not a str.
+    """
+    if not isinstance(value, str):
+        raise TypeError(f"{field} must be a str, not {_result_type_name(value)}")
+    # str.__str__ copies a subclass instance into an exact str, so a
+    # subclass's overridden methods never reach the stored result.
+    return str.__str__(value)
+
+
+def _result_strings(values, field):
+    """
+    Require every element of a result constructor's sequence field to be a str.
+
+    :param values: The caller's sequence.
+    :param field: Field name, for the messages.
+    :returns: The elements as exact strs, in order.
+    :raises TypeError: If ``values`` is refused by :func:`_result_iterable`,
+        or an element is not a str.
+    """
+    strings = []
+    for position, value in enumerate(_result_iterable(values, field)):
+        if not isinstance(value, str):
+            raise TypeError(
+                f"{field} must contain str; element {position} is "
+                f"{_result_type_name(value)}")
+        strings.append(str.__str__(value))
+    return strings
+
+
 class ClusteringResult:
     """Base clustering result: per-item labels and grouped clusters.
 
-    Results are read-only. ``labels`` is a length-n NumPy ``intp`` array where
-    ``-1`` marks noise; ``clusters`` is a tuple of member-index tuples.
+    The properties cannot be rebound. ``labels`` is a writable, length-n
+    NumPy ``intp`` array where ``-1`` marks noise; ``clusters`` is a tuple of
+    member-index tuples.
     """
 
     def __init__(self, labels, clusters, *, native_owner=None):
@@ -2599,10 +2636,18 @@ class LeidenResult(ClusteringResult):
     def __init__(self, labels, clusters, *, quality=0.0, iterations=0,
                  objective="modularity", resolution=0.0, k=0, excluded=(),
                  native_owner=None):
+        """
+        Construct a Leiden result.
+
+        :raises TypeError: If ``iterations`` or ``k`` is not an integer,
+            ``objective`` is not a str, or ``labels`` or ``clusters`` is
+            refused as :class:`ClusteringResult` describes.
+        :raises ValueError: If a label does not fit a numpy ``intp``.
+        """
         super().__init__(labels, clusters, native_owner=native_owner)
         self._quality = float(quality)
         self._iterations = _result_index(iterations, "iterations")
-        self._objective = str(objective)
+        self._objective = _result_str(objective, "objective")
         self._resolution = float(resolution)
         self._k = _result_index(k, "k")
         self._excluded = [list(entry) for entry in excluded]
@@ -2656,10 +2701,19 @@ class MurckoResult(ClusteringResult):
 
     def __init__(self, labels, clusters, *, scaffolds=(), cluster_scaffolds=(),
                  native_owner=None):
+        """
+        Construct a Murcko result.
+
+        :raises TypeError: If ``scaffolds`` or ``cluster_scaffolds`` is not a
+            sequence of str (a bare str is refused rather than read as its
+            characters), or ``labels`` or ``clusters`` is refused as
+            :class:`ClusteringResult` describes.
+        :raises ValueError: If a label does not fit a numpy ``intp``.
+        """
         super().__init__(labels, clusters, native_owner=native_owner)
-        self._scaffolds = tuple(str(scaffold) for scaffold in scaffolds)
+        self._scaffolds = tuple(_result_strings(scaffolds, "scaffolds"))
         self._cluster_scaffolds = tuple(
-            str(scaffold) for scaffold in cluster_scaffolds)
+            _result_strings(cluster_scaffolds, "cluster_scaffolds"))
 
     @property
     def scaffolds(self):

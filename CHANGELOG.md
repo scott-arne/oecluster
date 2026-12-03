@@ -2,7 +2,7 @@
 
 This file starts at 5.0.0; earlier releases are not recorded here.
 
-## [Unreleased]
+## [5.30.0] - 2026-12-02
 
 ### Added
 
@@ -41,6 +41,37 @@ This file starts at 5.0.0; earlier releases are not recorded here.
   comparison that breaks the contract does not fail loudly. Return `true`
   only for scores that do not depend on what the clone scored before; the
   matrix paths and `pdist()` are unaffected.
+- **The constructors of `ClusteringResult` and its subclasses refuse a
+  value they used to convert.** Labels, cluster members and the subclasses'
+  integer fields -- `DBSCANResult.core_sample_indices`,
+  `AgglomerativeResult.children` and `cluster_sizes`,
+  `BitBirchResult.cluster_sizes`, `KMedoidsResult.medoids` and
+  `n_iterations`, `SphereExclusionResult.centers`, `JarvisPatrickResult.k`
+  and `kmin`, and `LeidenResult.iterations` and `k` -- go through
+  `operator.index`, so a float, a numeric string, numeric bytes, `None`, a
+  `Fraction` or a `Decimal` raises `TypeError` naming the field, where a
+  float was truncated (`ClusteringResult([0.9, 1.7], ...)` stored labels
+  `[0, 1]`) and a numeric string or bytes was parsed. Python bools, numpy
+  integers and objects with `__index__` are still accepted. On NumPy 2.3
+  and later a `numpy.bool_`, and so a boolean label array, raises
+  `TypeError`; earlier NumPy reads it as 0 or 1 with a
+  `DeprecationWarning`.
+- A mapping, a str or bytes where one of those sequences belongs, and
+  nested or 2-D labels raise `TypeError`, where a mapping was read as its
+  keys, a str or bytes as its characters or byte values, and nested labels
+  were stored as a 2-D array. A merge pair in `children` that does not
+  hold exactly two entries raises `ValueError` naming the field. A label
+  too wide for a numpy `intp` raises `ValueError` where it raised numpy's
+  `OverflowError`.
+- `KMedoidsResult` refuses a str `converged` with `TypeError`, where any
+  non-empty string, `"False"` included, was stored as `True`.
+  `LeidenResult.objective` and each entry of `MurckoResult.scaffolds` and
+  `cluster_scaffolds` must be a str, where any value was converted with
+  `str()` (`None` became `"None"`); a str subclass is stored as a plain
+  str. A str, bytes or mapping given as either scaffold field raises
+  `TypeError` rather than being read as its characters or keys.
+- Results returned by oecluster's own functions are unchanged; only
+  results built by hand see these refusals.
 
 ### Fixed
 
@@ -76,6 +107,9 @@ This file starts at 5.0.0; earlier releases are not recorded here.
   not declare it is refused with `ComparisonError` naming the comparison,
   before any pair is scored. In Python, a prebuilt comparison is checked
   with `IsRepeatable()`, and the refusal is still a `ValueError`.
+- Documentation: `ClusteringResult` and the README called `labels`
+  read-only. The properties cannot be rebound, but `labels` is a writable
+  array, as the Python guide already said.
 
 ## [5.29.0] - 2026-10-28
 
