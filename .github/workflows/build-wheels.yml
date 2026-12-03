@@ -94,7 +94,16 @@ jobs:
             gcc_toolset: ''
 
     runs-on: ${{ matrix.runner }}
-    container: ${{ matrix.container }}
+    container:
+      image: ${{ matrix.container }}
+      # rockylinux:9 images published since 2026-11-13 set no PATH in their
+      # config. Once a step writes $GITHUB_PATH, the runner builds every later
+      # step's PATH from the container's config, so without this the container
+      # loses /usr/bin, `sh` cannot start, and each step after "Setup Python
+      # environment" fails with exit 127. Setting it here puts PATH in the
+      # container's config whatever the image carries.
+      env:
+        PATH: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
     steps:
       - name: Install prerequisites
